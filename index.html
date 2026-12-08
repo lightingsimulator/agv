@@ -1,0 +1,2515 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>충돌 회피 시뮬레이터</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&family=Roboto+Mono:wght@400;500&display=swap">
+<style>
+/* 관제 대시보드: 짙은 상단바, 왼쪽 실제 축척 터미널 지도, 오른쪽 운영 현황. 무채색 위에 경고(빨강)·대기(노랑)만 강조 */
+:root {
+  --bar: #11161d; --bg: #e6e8eb; --panel: #ffffff; --panel-2: #f3f4f6;
+  --ink: #1b1f24; --muted: #6b727b; --line: #c9cdd2;
+  --danger: #d62d2d; --ok: #2e8b57; --wait: #e0a21b;
+  --c-none: #8a929b; --c-wait: #d08f0c; --c-res: #2563c9;
+  --font: "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  --mono: "Roboto Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 14px; line-height: 1.55; }
+h1, h2, h3 { margin: 0; line-height: 1.3; text-wrap: balance; }
+button, input, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.num, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+
+.topbar { background: var(--bar); color: #fff; position: sticky; top: 0; z-index: 30;
+  padding: calc(env(safe-area-inset-top, 0px) + 10px) 20px 10px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.topbar h1 { font-size: 19px; font-weight: 900; letter-spacing: 0.02em; }
+.topbar .sub { font-size: 12px; color: #9aa3ad; }
+.topbar nav { margin-left: auto; display: flex; gap: 4px; flex-wrap: wrap; }
+.topbar nav button { background: transparent; border: 0; color: #c5ccd3; font-size: 13px; padding: 6px 12px; border-radius: 4px; cursor: pointer; }
+.topbar nav button:hover { background: #222a33; color: #fff; }
+.topbar nav button[aria-selected="true"] { background: #fff; color: var(--bar); font-weight: 700; }
+.engine { font-size: 12px; color: #9aa3ad; display: inline-flex; align-items: center; gap: 6px; }
+.engine i { width: 7px; height: 7px; border-radius: 50%; background: var(--wait); display: inline-block; }
+.engine[data-state="ready"] i { background: #46c37b; }
+.engine[data-state="error"] i { background: #ff5a5a; }
+
+main { padding: 16px 20px 40px; max-width: 1500px; margin: 0 auto; display: grid; gap: 16px; }
+.box { background: var(--panel); border: 1px solid var(--line); }
+
+.dash { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 12px; align-items: start; }
+@media (max-width: 1000px) { .dash { grid-template-columns: minmax(0, 1fr); } }
+.map-box { padding: 14px; display: grid; gap: 10px; min-width: 0; }
+.map-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.map-head h2 { font-size: 15px; }
+.map-head p { margin: 0; font-size: 12px; color: var(--muted); }
+.canvas-wrap { position: relative; border: 1px solid #7f868e; background: #9aa1a9; touch-action: none; overflow: hidden; }
+#map { display: block; width: 100%; height: 440px; cursor: grab; }
+#map.dragging { cursor: grabbing; }
+@media (max-width: 640px) { #map { height: 400px; } }
+.zoom { position: absolute; top: 10px; right: 10px; display: grid; gap: 6px; }
+.zoom button { width: 34px; height: 34px; background: #fff; border: 1px solid #b9bec4; border-radius: 6px; cursor: pointer; font-weight: 700; font-size: 17px; display: grid; place-items: center; }
+.zoom button:hover { border-color: var(--ink); }
+.zoom button.on { background: var(--ink); color: #fff; }
+#minimap { position: absolute; right: 10px; bottom: 10px; width: 240px; height: 92px; background: #fff; border: 2px solid #fff; box-shadow: 0 1px 4px rgb(0 0 0 / .3); cursor: pointer; }
+@media (max-width: 640px) { #minimap { width: 150px; height: 58px; } }
+.scalebar { position: absolute; left: 12px; bottom: 12px; color: #fff; font: 700 12px var(--mono); text-shadow: 0 1px 2px #000; pointer-events: none; }
+.scalebar i { display: block; height: 6px; background: #fff; border: 1px solid #333; margin-top: 2px; }
+.hud { position: absolute; left: 12px; top: 10px; background: rgb(17 22 29 / .82); color: #fff; font-size: 12px; padding: 5px 9px; pointer-events: none; display: flex; gap: 12px; flex-wrap: wrap; max-width: calc(100% - 70px); }
+.hud b { font-family: var(--mono); font-weight: 500; }
+.overlay { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; background: rgb(230 232 235 / .9); padding: 16px; z-index: 5; }
+.overlay p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.spin { width: 24px; height: 24px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--ink); margin: 0 auto 8px; animation: spin .9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+.timeline { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.timeline input[type="range"] { flex: 1 1 240px; accent-color: var(--ink); }
+.play { background: var(--ink); color: #fff; border: 0; width: 38px; height: 32px; cursor: pointer; font-size: 14px; }
+.play:disabled { opacity: .4; cursor: not-allowed; }
+.clock { font-family: var(--mono); font-size: 13px; color: var(--muted); min-width: 150px; text-align: right; }
+.clock b { color: var(--ink); font-weight: 500; }
+.sel-sm { border: 1px solid var(--line); background: var(--panel); padding: 3px 6px; font-size: 12px; }
+
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--line); }
+.kpi { padding: 8px 12px; border-right: 1px solid var(--line); min-width: 0; }
+.kpi:last-child { border-right: 0; }
+.kpi .k { font-size: 11px; color: var(--muted); display: block; }
+.kpi .v { font-family: var(--mono); font-size: 19px; font-weight: 500; }
+.kpi .v small { font-size: 11px; color: var(--muted); margin-left: 2px; }
+.kpi .v.bad { color: var(--danger); }
+@media (max-width: 640px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .kpi { border-bottom: 1px solid var(--line); } }
+
+.cmp { border: 1px solid var(--line); border-top: 0; overflow-x: auto; }
+.cmp table { font-size: 13px; min-width: 560px; }
+.cmp th, .cmp td { padding: 6px 10px; }
+.cmp thead th { background: var(--panel-2); color: var(--ink); font-weight: 700; font-size: 12.5px; text-align: right; position: static; }
+.cmp thead th:first-child { text-align: left; }
+.cmp thead th.sel { box-shadow: inset 0 -3px 0 var(--ink); }
+.cmp td.v { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.cmp td.v.win { font-weight: 700; background: #e9f4ee; color: var(--ok); }
+.cmp td.v.win::before { content: "▲ "; font-size: 10px; }
+.cmp td.v.out { color: var(--muted); }
+.cmp td.m small { display: block; color: var(--muted); font-size: 11px; }
+.pass { color: var(--ok); font-weight: 700; } .fail { color: var(--danger); font-weight: 700; }
+.verdict { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 9px 12px; background: var(--ink); color: #fff; font-size: 13px; }
+.verdict .score { font-family: var(--mono); font-weight: 500; background: #fff; color: var(--ink); padding: 1px 8px; }
+.more { display: flex; justify-content: flex-end; }
+.more button { background: none; border: 0; padding: 4px 0; font-size: 12.5px; color: var(--ink); text-decoration: underline; cursor: pointer; }
+.stale { background: #fff6dc; border: 1px solid var(--wait); padding: 7px 10px; font-size: 12.5px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.stale button { margin-left: auto; }
+
+.side { padding: 16px; display: grid; gap: 14px; }
+.side h2 { font-size: 16px; font-weight: 700; }
+.side h3 { font-size: 13px; font-weight: 700; margin-bottom: 6px; }
+.side hr { border: 0; border-top: 1px solid var(--line); margin: 0; }
+.alert { font-size: 13px; display: grid; gap: 2px; }
+.alert .head { font-weight: 700; color: var(--ok); }
+.alert[data-level="danger"] .head { color: var(--danger); }
+.alert[data-level="wait"] .head { color: #b27b00; }
+.alert .detail { color: var(--muted); font-size: 12px; }
+.counts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; font-size: 11px; color: var(--muted); text-align: center; }
+.counts b { display: block; font-family: var(--mono); font-size: 16px; color: var(--ink); font-weight: 500; }
+.modes { display: grid; gap: 4px; }
+.modes button { text-align: left; background: var(--panel-2); border: 1px solid var(--line); padding: 7px 10px; cursor: pointer; font-size: 13px; display: flex; justify-content: space-between; align-items: center; }
+.modes button small { color: var(--muted); font-size: 11px; }
+.modes button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.modes button[aria-pressed="true"] small { color: #b8bec5; }
+details.grp { border: 1px solid var(--line); }
+details.grp summary { cursor: pointer; padding: 7px 10px; font-size: 13px; font-weight: 700; background: var(--panel-2); list-style: none; display: flex; justify-content: space-between; }
+details.grp summary::-webkit-details-marker { display: none; }
+details.grp summary::after { content: "+"; color: var(--muted); }
+details.grp[open] summary::after { content: "−"; }
+details.grp .body { padding: 10px; display: grid; gap: 10px; }
+.field { display: grid; gap: 3px; }
+.field .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.field input[type="range"] { width: 100%; accent-color: var(--ink); }
+.field input[type="number"], .field select, .field input[type="text"] { border: 1px solid var(--line); background: var(--panel); padding: 2px 6px; font-size: 12.5px; font-family: var(--mono); color: var(--ink); }
+.field input[type="number"] { width: 78px; text-align: right; }
+.field input:invalid { border-color: var(--danger); }
+.field .hintline { font-size: 11px; color: var(--muted); }
+.calc { font-family: var(--mono); font-size: 11.5px; background: var(--panel-2); border: 1px solid var(--line); padding: 6px 8px; display: grid; gap: 1px; }
+.btns { display: grid; gap: 6px; }
+.btn { border: 1px solid var(--line); background: var(--panel-2); padding: 9px 10px; font-size: 13px; font-weight: 500; cursor: pointer; }
+.btn:hover:not(:disabled) { border-color: var(--muted); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn-dark { background: var(--ink); color: #fff; border-color: var(--ink); font-weight: 700; }
+.btn-dark:hover:not(:disabled) { background: #000; }
+.btn-sm { padding: 4px 9px; font-size: 12px; }
+.errors { color: var(--danger); font-size: 12px; border: 1px solid var(--danger); padding: 6px 8px; }
+.vinfo { font-size: 12.5px; display: grid; gap: 3px; }
+.vinfo .r { display: flex; justify-content: space-between; gap: 8px; }
+.vinfo .r span:first-child { color: var(--muted); }
+.vinfo .r span:last-child { font-family: var(--mono); text-align: right; }
+.vlist { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; }
+.vlist button { width: 100%; border: 1px solid var(--line); background: var(--panel); font: 500 11px var(--mono); padding: 3px 0; cursor: pointer; position: relative; }
+.vlist button i { position: absolute; left: 2px; top: 2px; width: 5px; height: 5px; border-radius: 50%; }
+.vlist button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.vlist button[data-s="w"] { border-color: var(--wait); background: #fff3d6; }
+.vlist button[data-s="w"][aria-pressed="true"] { background: var(--ink); }
+
+.sec { padding: 16px; min-width: 0; }
+.sec-head { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; margin-bottom: 12px; border-bottom: 2px solid var(--ink); padding-bottom: 6px; }
+.sec-head h2 { font-size: 16px; font-weight: 700; }
+.sec-head p { margin: 0; color: var(--muted); font-size: 12px; }
+.two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 900px) { .two { grid-template-columns: minmax(0, 1fr); } }
+.scroll { overflow: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+th, td { border-bottom: 1px solid var(--line); padding: 5px 8px; text-align: left; white-space: nowrap; }
+th { background: var(--panel-2); font-size: 11.5px; color: var(--muted); font-weight: 500; position: sticky; top: 0; z-index: 1; }
+td.num, th.num { text-align: right; font-family: var(--mono); }
+.task-table select, .task-table input { border: 1px solid var(--line); background: var(--panel); padding: 2px 4px; font-size: 12.5px; }
+.task-table input { width: 66px; font-family: var(--mono); }
+.task-table input.bad, .task-table td.bad { color: var(--danger); border-color: var(--danger); }
+.task-table .del { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; }
+.task-table .del:hover { color: var(--danger); }
+.vol { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 12px; align-items: end; margin-bottom: 12px; }
+@media (max-width: 900px) { .vol { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.vol .field input[type="number"] { width: 100%; }
+.toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; font-size: 12.5px; }
+.toolbar .spacer { flex: 1; }
+.pager { display: flex; gap: 6px; align-items: center; font-size: 12px; }
+.hint { font-size: 12px; color: var(--muted); margin: 8px 0 0; }
+.metric { display: grid; gap: 3px; margin-bottom: 12px; }
+.metric .name { font-size: 12.5px; font-weight: 700; display: flex; justify-content: space-between; gap: 8px; }
+.metric .name span { font-weight: 400; color: var(--muted); font-size: 11.5px; text-align: right; }
+.bar-row { display: grid; grid-template-columns: 82px minmax(0, 1fr) 96px; gap: 8px; align-items: center; font-size: 12px; }
+.track { height: 10px; background: var(--panel-2); border: 1px solid var(--line); }
+.fill { height: 100%; }
+.bar-row .v { text-align: right; font-family: var(--mono); }
+.bar-row .v.win { color: var(--ok); font-weight: 700; }
+.sub-tabs { display: flex; margin-bottom: 8px; border: 1px solid var(--line); width: fit-content; max-width: 100%; flex-wrap: wrap; }
+.sub-tabs button { border: 0; background: var(--panel); padding: 5px 10px; font-size: 12px; cursor: pointer; border-right: 1px solid var(--line); }
+.sub-tabs button:last-child { border-right: 0; }
+.sub-tabs button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+.log { list-style: none; padding: 0; margin: 0; max-height: 340px; overflow: auto; font-size: 12.5px; }
+.log li { display: grid; grid-template-columns: 62px 52px minmax(0, 1fr); gap: 8px; padding: 5px 2px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.log li:hover { background: var(--panel-2); }
+.log .t { font-family: var(--mono); color: var(--muted); }
+.badge { font-size: 11px; font-weight: 700; padding: 0 5px; border: 1px solid currentColor; margin-right: 4px; }
+.badge.red { color: var(--danger); } .badge.yel { color: #b27b00; } .badge.grn { color: var(--ok); } .badge.blu { color: var(--c-res); }
+.note { margin-top: 10px; font-size: 12.5px; background: var(--panel-2); border-left: 3px solid var(--ink); padding: 8px 10px; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.legend span { display: inline-flex; gap: 5px; align-items: center; }
+.sw { width: 14px; height: 8px; display: inline-block; }
+.chart { width: 100%; height: auto; display: block; }
+.chart text { font-family: var(--mono); font-size: 10px; fill: var(--muted); }
+#gantt { display: block; width: 100%; cursor: crosshair; }
+.algo { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+@media (max-width: 900px) { .algo { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 480px) { .algo { grid-template-columns: minmax(0, 1fr); } }
+.algo div { border: 1px solid var(--line); padding: 10px 12px; }
+.algo b { display: block; font-size: 13px; margin-bottom: 3px; }
+.algo span { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+.algo p { margin: 0; font-size: 12.5px; color: var(--muted); }
+.formula { font-family: var(--mono); font-size: 12.5px; background: var(--panel-2); border: 1px solid var(--line); padding: 6px 10px; margin: 10px 0 0; overflow-x: auto; white-space: nowrap; }
+.params { margin-top: 14px; }
+.params td:first-child { color: var(--muted); }
+.params td { white-space: normal; }
+.tag-assume { font-size: 10.5px; font-weight: 700; color: #8a5a00; border: 1px solid #d9a440; padding: 0 4px; margin-left: 4px; white-space: nowrap; }
+footer { text-align: center; font-size: 11.5px; color: var(--muted); padding: 0 20px 30px; }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div>
+    <h1>충돌 회피 시뮬레이터</h1>
+    <div class="sub">부산신항 7부두 레이아웃 반영 (작업레인 6 · 대기 장소 · 주행레인 4) · Dijkstra + Time Window</div>
+  </div>
+  <nav aria-label="메뉴" id="tabs">
+    <button type="button" data-tab="sim" aria-selected="true">시뮬레이터</button>
+    <button type="button" data-tab="tasks" aria-selected="false">작업 설정</button>
+    <button type="button" data-tab="analysis" aria-selected="false">상세 분석</button>
+    <button type="button" data-tab="timewindow" aria-selected="false">타임윈도우</button>
+    <button type="button" data-tab="algorithm" aria-selected="false">알고리즘</button>
+  </nav>
+  <span class="engine" id="engine" data-state="loading"><i></i><span id="engine-text">엔진 불러오는 중</span></span>
+</header>
+
+<main>
+  <!-- ============ 시뮬레이터 ============ -->
+  <div class="dash tab" data-tab="sim">
+    <div class="box map-box">
+      <div class="map-head"><h2>7부두 AGV 주행 구역</h2><p>마우스 휠로 확대 · 끌어서 이동 · AGV나 교차로를 누르면 선택</p></div>
+      <div class="canvas-wrap" id="wrap">
+        <canvas id="map" aria-label="부산신항 7부두 AGV 주행 구역 지도와 AGV 이동"></canvas>
+        <div class="hud" id="hud"></div>
+        <div class="zoom">
+          <button type="button" id="z-in" aria-label="확대">+</button>
+          <button type="button" id="z-out" aria-label="축소">−</button>
+          <button type="button" id="z-fit" aria-label="전체 보기" title="전체 보기">⤢</button>
+          <button type="button" id="z-follow" aria-label="선택 AGV 따라가기" title="선택 AGV 따라가기" aria-pressed="false">◎</button>
+        </div>
+        <div class="scalebar" id="scalebar"><span id="scale-txt">100 m</span><i id="scale-bar" style="width:100px"></i></div>
+        <canvas id="minimap" aria-label="미니맵: 누르면 그 위치로 이동"></canvas>
+        <div class="overlay" id="overlay"><div><div class="spin" id="spin"></div><b id="ov-title">시뮬레이션 엔진을 불러오는 중입니다</b><p id="ov-msg">처음 한 번은 10~20초 정도 걸립니다. 인터넷 연결이 필요합니다.</p></div></div>
+      </div>
+      <div class="legend" style="margin:0">
+        <span><span class="sw" style="background:#fff;border:2px solid #2e63d6"></span>안벽 크레인 12기 (인계는 크레인 아래 작업레인)</span>
+        <span><span class="sw" style="background:#fff;border:2px solid #e8781e"></span>블록 끝 인계 칸 (블록마다 4칸)</span>
+        <span><span class="sw" style="background:#ddd8ec"></span>작업레인 6 (←)</span>
+        <span><span class="sw" style="background:#5b545e;outline:1px solid #fff;outline-offset:-3px"></span>AGV 대기 장소 156칸</span>
+        <span><span class="sw" style="background:#dfe3e7;border-left:4px solid #c0453b"></span>주행레인 4 (→ ← → ←)</span>
+        <span><span class="sw" style="background:#2563c9;border-right:3px solid #fff;box-shadow:0 0 0 1px #888"></span>AGV 14.8×3.0m (흰 띠 = 앞)</span>
+        <span><span class="sw" style="background:#c65a3a"></span>40ft 컨테이너 적재</span>
+        <span><span class="sw" style="border:2px solid #ffb400"></span>레인 혼잡 대기</span>
+        <span><span class="sw" style="border:2px solid #2f9e9a"></span>크레인 준비 대기</span>
+        <span><span class="sw" style="border-bottom:2px dashed #888"></span>회전 중 외측 회전 반경</span>
+        <span><span class="sw" style="background:#f3b5b5;border:1px solid #d62d2d;border-radius:50%;width:9px;height:9px"></span>충돌 (통제 없음)</span>
+      </div>
+      <div class="timeline">
+        <button class="play" id="btn-play" type="button" aria-label="재생" disabled>▶</button>
+        <input type="range" id="time" min="0" max="1" step="any" value="0" aria-label="시뮬레이션 시각">
+        <label for="mult" style="font-size:12px;color:var(--muted)">재생 배속</label>
+        <select id="mult" class="sel-sm">
+          <option value="1">1×</option><option value="5">5×</option><option value="10">10×</option>
+          <option value="30" selected>30×</option><option value="60">60×</option><option value="120">120×</option>
+        </select>
+        <span class="clock"><b id="clock">00:00:00</b> / <span id="clock-max">00:00:00</span></span>
+      </div>
+      <div id="stale" class="stale" hidden><span>설정이 바뀌었습니다. 지금 보이는 결과는 이전 설정으로 계산한 것입니다.</span><button class="btn btn-dark btn-sm" type="button" id="btn-stale-run">다시 계산</button></div>
+      <div class="kpis" id="kpis"></div>
+      <div style="min-width:0">
+        <div class="verdict" id="verdict"></div>
+        <div class="cmp"><table><thead id="cmp-head"></thead><tbody id="cmp-body"></tbody></table></div>
+        <div class="more"><button type="button" data-go="analysis">상세 분석 보기 →</button></div>
+      </div>
+    </div>
+
+    <aside class="box side" aria-label="운영 현황">
+      <h2>운영 현황</h2>
+      <div class="alert" id="alert" data-level="ok"><span class="head">● 준비 중</span><span class="detail">엔진 준비 후 자동으로 계산합니다.</span></div>
+      <div class="counts" id="counts"></div>
+      <hr>
+      <div>
+        <h3>충돌 회피 방식 (지도에 표시)</h3>
+        <div class="modes" id="modes">
+          <button type="button" data-mode="none" aria-pressed="false">통제 없음 <small>기준 · 최단 경로</small></button>
+          <button type="button" data-mode="wait" aria-pressed="true">대기 <small>교란 관리</small></button>
+          <button type="button" data-mode="reschedule" aria-pressed="false">재스케줄링 <small>경로 재계산</small></button>
+        </div>
+      </div>
+      <hr>
+      <details class="grp" open>
+        <summary>운영 조건</summary>
+        <div class="body">
+          <div class="field">
+            <div class="row"><label for="n-agv">AGV 대수</label><span><input type="number" id="n-agv-num" min="1" max="120" step="1" value="60" aria-label="AGV 대수 입력"> 대</span></div>
+            <input type="range" id="n-agv" min="1" max="120" step="1" value="60">
+          </div>
+          <div class="field">
+            <div class="row"><label for="speed">직진 속도</label><span><input type="number" id="speed-num" min="1" max="6" step="0.1" value="4" aria-label="직진 속도 입력"> m/s</span></div>
+            <input type="range" id="speed" min="1" max="6" step="0.1" value="4">
+            <span class="hintline" id="speed-hint"></span>
+          </div>
+          <div class="field">
+            <div class="row"><label for="rule">배차 기준</label>
+              <select id="rule"><option value="nearest" selected>가까운 AGV</option><option value="mixed">혼합 (가중치 w)</option><option value="longest">가장 오래 기다린 AGV</option></select></div>
+          </div>
+          <div class="field" id="w-field">
+            <div class="row"><label for="w">가중치 w <span class="hintline">(1 = 거리만, 0 = 대기 시간만)</span></label><span><input type="number" id="w-num" min="0" max="1" step="0.05" value="0.75" aria-label="가중치 입력"></span></div>
+            <input type="range" id="w" min="0" max="1" step="0.05" value="0.75">
+          </div>
+          <div class="field">
+            <div class="row"><label for="safety">안전 여유</label><select id="safety"><option value="auto" selected>자동 (제동거리 근거)</option><option value="0">0스텝</option><option value="1">1스텝</option><option value="2">2스텝</option></select></div>
+            <span class="hintline">자동: 차 길이 + 제동거리(v²÷2a) + 반응 거리 + 여유를 한 칸(20m) 단위로 올림</span>
+          </div>
+        </div>
+      </details>
+      <details class="grp" open>
+        <summary>7부두 레이아웃 · 작업 (비교 스위치)</summary>
+        <div class="body">
+          <div class="field"><div class="row"><label for="one-way">레인 방향</label><select id="one-way"><option value="1" selected>한 방향 (7부두)</option><option value="0">모두 양방향 (비교용)</option></select></div></div>
+          <div class="field"><div class="row"><label for="cranes">안벽 크레인</label><select id="cranes"><option value="12" selected>12기 (4·4·4)</option><option value="9">9기 (비교용)</option></select></div></div>
+          <div class="field"><div class="row"><label for="tpslots">블록 끝 인계 칸</label><select id="tpslots"><option value="4" selected>블록마다 4칸</option><option value="1">1칸 (비교용)</option></select></div></div>
+          <div class="field"><div class="row"><label for="taskmode">작업 생성</label><select id="taskmode"><option value="crane" selected>크레인 중심</option><option value="random">무작위 (비교용)</option></select></div></div>
+          <div class="field"><div class="row"><label for="cycle">크레인 작업 주기</label><span><input type="number" id="cycle" min="30" max="300" step="5" value="90"> 초/개</span></div>
+            <span class="hintline">순수 작업 주기 가정. 90초는 낙관적, 120초도 비교 (해치 커버·래싱 등 제외)</span></div>
+          <div class="field"><div class="row"><label for="look">크레인당 동시 배정 상한</label><select id="look"><option value="auto" selected>자동 (AGV ÷ 크레인 수)</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option></select></div>
+            <span class="hintline">한 크레인을 향해 동시에 움직이는 AGV 수의 최대치. 실제 운영은 60대 ÷ 운영 크레인 수</span></div>
+          <div class="field"><div class="row"><label for="jit">보내는 시각 맞춤</label><select id="jit"><option value="1" selected>켬 (크레인 준비에 맞춰)</option><option value="0">끔 (바로 보냄)</option></select></div>
+            <span class="hintline">크레인 준비 시각 − 예상 이동 시간 − 여유보다 이르면 AGV를 아직 보내지 않음</span></div>
+          <div class="field"><div class="row"><label for="slack">보내는 시각 여유</label><span><input type="number" id="slack" min="0" max="300" step="10" value="60"> 초</span></div>
+            <span class="hintline">막힘에 대비해 이만큼 일찍 보냄 (작을수록 크레인 아래 줄이 짧고, 크면 크레인이 덜 기다림)</span></div>
+          <div class="field"><div class="row"><label for="accel">가속도</label><span><input type="number" id="accel" min="0" max="3" step="0.1" value="1"> m/s²</span></div>
+            <span class="hintline">멈췄다 출발할 때마다 속도 ÷ 가속도만큼 손실 (0 = 무시)</span></div>
+        </div>
+      </details>
+      <details class="grp">
+        <summary>차량 제원 · 회전 반경</summary>
+        <div class="body">
+          <div class="field"><div class="row"><label for="wheelbase">휠베이스 L</label><span><input type="number" id="wheelbase" min="4" max="14" step="0.1" value="10"> m</span></div></div>
+          <div class="field"><div class="row"><label for="steer">최대 조향각 δ</label><span><input type="number" id="steer" min="10" max="45" step="1" value="30"> °</span></div></div>
+          <div class="field"><div class="row"><label for="track">윤거 (좌우 바퀴 간격)</label><span><input type="number" id="track" min="1.5" max="3" step="0.1" value="2.6"> m</span></div></div>
+          <div class="field"><div class="row"><label for="handling">인계 작업 시간</label><span><input type="number" id="handling" min="0" max="120" step="1" value="20"> 초</span></div>
+            <span class="hintline">크레인 아래·블록 끝에서 컨테이너를 싣거나 내리는 시간</span></div>
+          <div class="calc" id="turn-calc"></div>
+        </div>
+      </details>
+      <div class="btns">
+        <button class="btn btn-dark" id="btn-run" type="button" disabled>▶ 시뮬레이션 실행</button>
+        <button class="btn" id="btn-default" type="button">↺ 기본값으로</button>
+      </div>
+      <p class="hint" id="task-summary" style="margin:0"></p>
+      <div id="errors" class="errors" hidden></div>
+      <hr>
+      <div>
+        <h3>차량 정보</h3>
+        <div class="vinfo" id="vinfo"><span class="hintline">지도에서 AGV를 누르거나 아래 번호를 고르세요.</span></div>
+      </div>
+      <ul class="vlist" id="vlist"></ul>
+    </aside>
+  </div>
+
+  <!-- ============ 작업 설정 ============ -->
+  <section class="box sec tab" data-tab="tasks" hidden>
+    <div class="sec-head"><h2>작업 설정</h2><p>크레인 중심: 크레인마다 작업 순서가 정해지고, 크레인이 준비되는 대로 AGV를 배정합니다. 무작위: 발생 시각이 무작위입니다. 목록은 직접 고칠 수 있습니다.</p></div>
+    <div class="vol">
+      <div class="field"><label for="rate">시간당 물동량 (무작위 방식)</label><input type="number" id="rate" min="1" max="600" step="1" value="150"><span class="hintline" id="teu">≈ 300 TEU/시간</span></div>
+      <div class="field"><label for="ratio">양하 비율 (%)</label><input type="number" id="ratio" min="0" max="100" step="5" value="50"><span class="hintline">양하 = 배→블록, 적하 = 블록→배</span></div>
+      <div class="field"><label for="minutes">운영 시간 (분)</label><input type="number" id="minutes" min="5" max="120" step="5" value="60"><span class="hintline">크레인 중심: 크레인당 작업 수 = 운영 시간 ÷ 작업 주기. 시뮬레이션은 모든 작업이 끝날 때까지 계속</span></div>
+      <div class="field"><label for="seed">시드</label><input type="number" id="seed" min="0" max="99999" step="1" value="1"><span class="hintline">같은 시드 = 같은 작업 목록</span></div>
+      <button class="btn" type="button" id="btn-gen">입력값으로 다시 생성</button>
+    </div>
+    <div id="edited" class="stale" hidden><span>직접 편집한 목록을 쓰고 있습니다. 물동량 입력을 바꿔도 목록은 그대로입니다.</span><button class="btn btn-sm" type="button" id="btn-gen2">입력값으로 다시 생성</button></div>
+    <div class="toolbar">
+      <span id="task-count"></span>
+      <span class="spacer"></span>
+      <button class="btn btn-sm" type="button" id="btn-add">+ 작업 추가</button>
+      <button class="btn btn-dark btn-sm" type="button" id="btn-run-tasks">▶ 이 목록으로 실행</button>
+    </div>
+    <div class="scroll" style="max-height:560px">
+      <table class="task-table">
+        <thead><tr><th class="num">번호</th><th>발생 시각 / 크레인 순서</th><th>구분</th><th>출발지</th><th>도착지</th><th class="num">배정 AGV</th><th class="num">작업 대기</th><th class="num">하역 완료</th><th></th></tr></thead>
+        <tbody id="task-body"></tbody>
+      </table>
+    </div>
+    <div class="toolbar"><div class="pager" id="pager"></div><span class="spacer"></span><span class="hintline" id="task-res-note"></span></div>
+    <p class="hint">QC1~QC12: 안벽 크레인 (인계는 크레인 아래 작업레인 6개 중 하나) · B1~B23: 장치장 블록 (블록 끝 인계 칸 4칸 중 하나). 크레인 중심: 블록은 크레인과 가까운 6개 블록 중 무작위. 무작위 방식: 평균 3600 ÷ 물동량 초 간격, 블록 23개 중 무작위.</p>
+  </section>
+
+  <!-- ============ 상세 분석 ============ -->
+  <section class="box sec tab" data-tab="analysis" hidden>
+    <div class="sec-head"><h2>상세 분석</h2><p>같은 작업 목록을 세 가지 방식으로 운영한 결과</p></div>
+    <div class="two">
+      <div id="metrics"></div>
+      <div>
+        <h3 style="font-size:13px;margin-bottom:4px">누적 처리 작업 수</h3>
+        <div id="chart-done"></div>
+        <h3 style="font-size:13px;margin:12px 0 4px">기다리는 작업 수 <span class="hintline">(작업은 생겼지만 AGV가 아직 출발지에 오지 않음)</span></h3>
+        <div id="chart-queue"></div>
+        <h3 style="font-size:13px;margin:12px 0 4px">AGV별 처리 작업 수 <span class="hintline" id="jobs-mode"></span></h3>
+        <div id="chart-jobs"></div>
+      </div>
+    </div>
+    <div style="margin-top:16px">
+      <div class="sub-tabs" id="log-tabs">
+        <button type="button" data-log="none" aria-pressed="false">통제 없음 충돌 목록</button>
+        <button type="button" data-log="wait" aria-pressed="true">대기 기록</button>
+        <button type="button" data-log="reschedule" aria-pressed="false">재스케줄링 기록</button>
+      </div>
+      <ul class="log" id="log"></ul>
+      <p class="hint">줄을 누르면 그 시각·그 AGV로 지도를 이동합니다.</p>
+    </div>
+    <div class="note" id="insight"></div>
+  </section>
+
+  <!-- ============ 타임윈도우 ============ -->
+  <section class="box sec tab" data-tab="timewindow" hidden>
+    <div class="sec-head"><h2>타임윈도우</h2><p id="tw-desc">AGV별로 언제 달리고, 기다리고, 작업했는지와 교차로별 점유 시간</p></div>
+    <div class="legend">
+      <span><span class="sw" style="background:#dfe2e5"></span>대기 장소</span>
+      <span><span class="sw" style="background:#8fa3b8"></span>빈 차 주행</span>
+      <span><span class="sw" style="background:#2b3a4a"></span>적재 주행</span>
+      <span><span class="sw" style="background:#7d5bc4"></span>인계 작업</span>
+      <span><span class="sw" style="background:var(--wait)"></span>레인 혼잡 대기</span>
+      <span><span class="sw" style="background:#4aa3a0"></span>크레인 준비 대기</span>
+      <span><span class="sw" style="background:var(--danger)"></span>현재 시각</span>
+    </div>
+    <canvas id="gantt" aria-label="AGV별 간트차트"></canvas>
+    <p class="hint">차트를 누르면 그 시각·그 AGV로 이동합니다.</p>
+    <div class="two" style="margin-top:14px">
+      <div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px;font-size:12.5px">
+          <label for="tw-node">교차로</label>
+          <select id="tw-node" class="sel-sm"></select>
+          <span class="hintline">지도에서 교차로를 눌러도 됩니다.</span>
+        </div>
+        <div class="scroll" style="max-height:380px">
+          <table><thead><tr><th>AGV</th><th class="num">진입</th><th class="num">이탈</th><th class="num">점유</th><th>상태</th></tr></thead><tbody id="tw-body"></tbody></table>
+        </div>
+      </div>
+      <div>
+        <h3 style="font-size:13px;margin-bottom:6px">가장 붐빈 교차로</h3>
+        <div class="scroll" style="max-height:380px">
+          <table><thead><tr><th>교차로</th><th class="num">통과 횟수</th><th class="num">총 점유</th><th class="num">대기 발생</th></tr></thead><tbody id="busy-body"></tbody></table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 알고리즘 ============ -->
+  <section class="box sec tab" data-tab="algorithm" hidden>
+    <div class="sec-head"><h2>알고리즘</h2><p>Kao 외(2024) 교란 관리 기반 AGV 스케줄링 · 서정훈 박사님(마루넥스 기술연구소) 검토 의견 반영</p></div>
+    <div class="algo">
+      <div><span>STEP 1</span><b>작업 생성·배차</b><p>물동량으로 작업 목록을 만들고, 작업이 생기면 배차 기준 점수가 가장 좋은 AGV에 맡깁니다.</p></div>
+      <div><span>STEP 2</span><b>최단 경로 (Dijkstra)</b><p>교차로를 노드로 두고 주행 시간을 가중치로 씁니다. 방향을 바꾸면 절반 속도라 1스텝이 더 붙습니다.</p></div>
+      <div><span>STEP 3</span><b>타임윈도우 예약</b><p>각 교차로를 언제부터 언제까지 쓰는지 예약표에 올립니다. 회전 중에는 외측 회전 반경 안의 교차로도 함께 예약합니다.</p></div>
+      <div><span>STEP 4</span><b>충돌 해결</b><p>대기는 경로를 그대로 두고 충돌 지점 앞에서 기다립니다. 재스케줄링은 충돌 교차로를 빼고 경로를 다시 구합니다.</p></div>
+    </div>
+    <div class="formula">배차 점수 = w × (거리 ÷ 최대 거리) − (1 − w) × (대기 시간 ÷ 최대 대기 시간) → 점수가 가장 낮은 AGV 배정</div>
+    <div class="formula">최소 회전 반경 R = L ÷ (2 × tan δ) (4륜 조향) · 외측 = √((R + 차폭/2)² + (차장/2)²) · 내측 = R − 윤거/2</div>
+    <div class="formula">메이크스팬 = 시작 → 마지막 작업 하역 완료 · 시간당 처리량 = 전체 작업 수 ÷ 메이크스팬</div>
+    <div class="formula">운송 지연률 = (실제 운송 시간 − 최단 시간) ÷ 최단 시간 × 100 · 경로 편차율 P = Σ(|r⁺| + |r⁻|) ÷ 최단 경로 노드 수 × 100</div>
+    <table class="params" id="params"></table>
+    <p class="hint">참고: Kao, C.-K. 외 (2024), AGV Scheduling Optimization of Automated Port Based on Disruption Management, <i>Journal of Transportation Technologies</i> 14(3), 423–444 (방법의 틀) · Kim, K.H., Jeon, S.M., Ryu, K.R. (2006), Deadlock prevention for automated guided vehicles in automated container terminals, <i>OR Spectrum</i> 28(4) (예약 방식·교착 예방) · AGV 크기: Konecranes AGV LIFT 제품 사양 · 레이아웃: 서정훈 박사님(마루넥스 기술연구소) 검토 의견의 7부두 AGV 주행 구역 개념도를 바탕으로 함. 레인 간격·대기 칸 크기·크레인 작업 주기는 가정값</p>
+  </section>
+</main>
+
+<footer>충돌 회피 시뮬레이터 · 스마트항만 AGV 캡스톤 디자인 · 7부두 레이아웃은 검토 의견의 개념도를 바탕으로 한 추정이며, 실제 운영 데이터가 아닌 교육용 시뮬레이션입니다</footer>
+
+<script type="text/x-python" id="py-src">
+"""충돌 회피 시뮬레이터 엔진 (부산신항 7부두 레이아웃 반영)
+
+서정훈 박사님(마루넥스 기술연구소) 검토 의견 반영.
+- 레인: 안벽 쪽부터 작업레인 6개(모두 ← 한 방향) / AGV 대기 장소 띠(양방향) / 주행레인 4개(→ ← → ←)
+  · 레인 간격 5m (AGV 폭 3m + 여유), 길이 방향 노드 간격은 20m(한 칸)
+  · 같은 방향 레인끼리는 앞으로 가면서 옆 레인으로 옮겨 탐(차선 변경, 한 칸)
+  · 주행레인끼리는 교차로에서 세로로 건너감, 작업레인↔주행레인은 대기 장소 띠의 통로로 건너감
+- 대기 장소: 작업레인과 주행레인 사이 띠, 칸마다 4.5m × 18m, 156칸 (양쪽에서 드나듦)
+- 안벽 크레인 12기(선석마다 4기), 인계 위치 = 크레인 아래 작업레인 6개 위
+- 장치장 블록 23개, 블록 끝 인계 칸 블록마다 4칸
+- 작업 생성: 크레인 중심(크레인마다 작업 순서와 작업 주기) 또는 무작위(비교용)
+- 안전 여유: 제동거리 기반 자동 계산, 가감속: 멈췄다 출발할 때 손실 시간
+- 정지 대기를 '크레인 준비 대기'(크레인 아래에서 크레인을 기다림)와 '레인 혼잡 대기'(다른 AGV 때문에 멈춤)로 나눔
+  · 지연률도 크레인 준비 대기를 뺀 값(레인 혼잡 지연률)과 더한 값(전체)을 함께 보고, 위치별 대기도 보고
+- 크레인 생산성 = 크레인별 '첫 인계 시작 ~ 마지막 인계 끝(+작업 주기)' 구간 기준. 메이크스팬은 따로
+- 재스케줄링: 우회 경로와 원래 경로의 시간표를 둘 다 구해 내리기 끝 시각(drop_e)이 빠른 쪽만 채택
+- 크레인당 동시 배정 상한 '자동' = AGV 대수 ÷ 운영 크레인 수 (최대 6), 상한은 최대치
+- 보내는 시각 맞추기(JIT): 크레인 준비 시각 − 예상 이동 시간 − 여유보다 이르면 AGV를 아직 보내지 않음
+비교용 스위치: 레인 방향(단방향/양방향), 크레인 수(12/9), 블록 인계 칸(4/1), 작업 생성(크레인 중심/무작위)
+"""
+import heapq, math, random, json, time
+from bisect import bisect_left
+from collections import deque
+
+CELL = 20.0
+COLS = 52
+QUAY = 1050.0
+BERTHS = [(10, 340, "선석 1"), (360, 690, "선석 2"), (710, 1040, "선석 3")]
+BLOCK_X = [20 + (k + 0.5) * 800 / 23 for k in range(23)]
+LANE_GAP = 5.0
+WORK_Y = [0.0, 5.0, 10.0, 15.0, 20.0, 25.0]          # 작업레인 6개 (안벽 쪽부터)
+BAND_TOP, BAND_BOT = 28.0, 46.0                      # 대기 장소 띠 (깊이 18m)
+BAND_Y = (BAND_TOP + BAND_BOT) / 2
+TRAVEL_Y = [49.0, 54.0, 59.0, 64.0]                  # 주행레인 4개
+TRAVEL_DIR = [1, -1, 1, -1]                          # → ← → ←
+TP_TOP = 67.0                                        # 블록 끝 인계 칸 시작
+SLOT_W, SLOT_L = 4.5, 18.0
+BAND_OFFS = (4.75, 10.0, 15.25)                      # 한 칸(20m) 안 대기 칸 3개, 0m 위치는 건너가는 통로
+TP_OFFS4 = (-6.75, -2.25, 2.25, 6.75)
+AGV_LEN, AGV_WID = 14.8, 3.0
+BIG = 1 << 20
+INF = 10 ** 9
+
+def crane_x(n):
+    xs = []
+    per = [n // 3 + (1 if i < n % 3 else 0) for i in range(3)] if n != 9 else [2, 3, 4]
+    for (a, b, _), m in zip(BERTHS, per):
+        xs += [a + (b - a) * (i + 0.5) / m for i in range(m)]
+    return xs
+
+# ---------------------------------------------------------------- 지도
+class Map:
+    def __init__(self, one_way=True, n_cranes=12, tp_slots=4):
+        self.one_way, self.n_cranes, self.tp_slots = one_way, n_cranes, tp_slots
+        self.x, self.y, self.kind, self.label, self.col, self.lane = [], [], [], [], [], []
+        self.adj = []
+        self.node_at = {}
+
+        def node(x, y, kind, label, col=-1, lane=-1):
+            self.x.append(float(x)); self.y.append(float(y)); self.kind.append(kind); self.label.append(label)
+            self.col.append(col); self.lane.append(lane); self.adj.append([])
+            return len(self.x) - 1
+
+        def edge(a, b, both=False):
+            if b not in self.adj[a]: self.adj[a].append(b)
+            if both and a not in self.adj[b]: self.adj[b].append(a)
+
+        # 레인 번호: 0~5 작업레인, 6 대기 장소 통로, 7~10 주행레인
+        lanes = [("work", y) for y in WORK_Y] + [("band", BAND_Y)] + [("travel", y) for y in TRAVEL_Y]
+        self.lane_info = []
+        for li, (kind, y) in enumerate(lanes):
+            if kind == "work": d = -1 if one_way else 0
+            elif kind == "travel": d = TRAVEL_DIR[li - 7] if one_way else 0
+            else: d = 0
+            self.lane_info.append({"kind": kind, "y": y, "dir": d})
+            for c in range(COLS + 1):
+                nm = f"작업{li + 1}·{c}" if kind == "work" else f"통로·{c}" if kind == "band" else f"주행{li - 6}·{c}"
+                self.node_at[(c, li)] = node(c * CELL, y, "lane" if kind != "band" else "pass", nm, c, li)
+        W = range(0, 6); T = range(7, 11)
+
+        def along(li, c, d):
+            a, b = self.node_at[(c, li)], self.node_at.get((c + d, li))
+            return a, b
+
+        # 작업레인: 한 방향(←), 앞으로 가면서 옆 작업레인으로 옮겨 탐
+        for li in W:
+            for c in range(COLS + 1):
+                for d in ((-1,) if one_way else (-1, 1)):
+                    a, b = along(li, c, d)
+                    if b is None: continue
+                    edge(a, b)
+                    for dl in (-1, 1):
+                        lj = li + dl
+                        if lj in W: edge(a, self.node_at[(c + d, lj)])
+        # 작업레인 양 끝: 오른쪽 끝에서는 위 레인으로 올라가고, 왼쪽 끝에서는 아래 레인으로 내려와 빠져나감
+        for li in range(0, 5):
+            edge(self.node_at[(0, li)], self.node_at[(0, li + 1)], both=not one_way)
+            edge(self.node_at[(COLS, li + 1)], self.node_at[(COLS, li)], both=not one_way)
+        # 주행레인: 번갈아 방향, 교차로에서 옆 주행레인으로 세로로 건너감
+        for li in T:
+            d0 = self.lane_info[li]["dir"]
+            for c in range(COLS + 1):
+                for d in ((d0,) if one_way else (-1, 1)):
+                    a, b = along(li, c, d)
+                    if b is not None: edge(a, b)
+                if li + 1 in T: edge(self.node_at[(c, li)], self.node_at[(c, li + 1)], both=True)
+        # 대기 장소 통로: 작업레인 6 ↔ 통로 ↔ 주행레인 1 (양방향)
+        for c in range(COLS + 1):
+            p = self.node_at[(c, 6)]
+            edge(self.node_at[(c, 5)], p, both=True); edge(p, self.node_at[(c, 7)], both=True)
+        # 대기 칸 (띠 안, 위·아래 양쪽에서 드나듦)
+        self.park = []
+        k = 0
+        for c in range(COLS):
+            for off in BAND_OFFS:
+                k += 1
+                x = c * CELL + off
+                cc = c if off < 10 else c + 1
+                s = node(x, BAND_Y, "park", f"P{k}", cc, 6)
+                edge(s, self.node_at[(cc, 5)], both=True); edge(s, self.node_at[(cc, 7)], both=True)
+                self.park.append(s)
+        # 안벽 크레인: 인계 위치 = 크레인 아래 작업레인 6개 위 노드
+        self.cranes = []
+        for i, x in enumerate(crane_x(n_cranes)):
+            c = int(round(x / CELL))
+            self.cranes.append({"x": c * CELL, "col": c, "label": f"QC{i + 1}",
+                                "nodes": [self.node_at[(c, li)] for li in W]})
+        # 블록 끝 인계 칸 (주행레인 4 아래, 들어갔다 뒤로 나옴)
+        self.blocks = []
+        offs = TP_OFFS4 if tp_slots == 4 else (0.0,)
+        for b, bx in enumerate(BLOCK_X):
+            slots = []
+            for j, off in enumerate(offs):
+                x = bx + off
+                cc = int(round(x / CELL))
+                s = node(x, TP_TOP + SLOT_L / 2, "tp", f"B{b + 1}-{j + 1}", cc, 11)
+                edge(s, self.node_at[(cc, 10)], both=True)
+                slots.append(s)
+            self.blocks.append({"x": bx, "label": f"B{b + 1}", "slots": slots})
+        self.N = len(self.x)
+        self.dead = [k in ("park", "tp") for k in self.kind]
+        self.radj = [[] for _ in range(self.N)]
+        for a in range(self.N):
+            self.adj[a].sort()
+            for b in self.adj[a]: self.radj[b].append(a)
+        self.lanes = [i for i in range(self.N) if not self.dead[i]]
+        self.by_label = {l: i for i, l in enumerate(self.label)}
+        self.crane_by_label = {c["label"]: i for i, c in enumerate(self.cranes)}
+        self.block_by_label = {b["label"]: i for i, b in enumerate(self.blocks)}
+
+    def dist_m(self, a, b):
+        return math.hypot(self.x[a] - self.x[b], self.y[a] - self.y[b])
+
+    def check_connected(self):
+        """모든 통로 노드가 서로 오갈 수 있는지(단방향 레인에서 길이 끊기지 않았는지) 검사"""
+        start = self.node_at[(COLS // 2, 7)]
+        def reach(adj):
+            seen = {start}; q = deque([start])
+            while q:
+                u = q.popleft()
+                if self.dead[u] and u != start: continue
+                for v in adj[u]:
+                    if v not in seen: seen.add(v); q.append(v)
+            return seen
+        f, r = reach(self.adj), reach(self.radj)
+        bad = [self.label[i] for i in range(self.N) if i not in f or i not in r]
+        return bad
+
+M = None
+_MAPS = {}
+_TURN = {}
+ROUTERS = {}
+
+def use_map(one_way, n_cranes, tp_slots):
+    global M, _TURN
+    key = (one_way, n_cranes, tp_slots)
+    if key not in _MAPS:
+        m = Map(one_way, n_cranes, tp_slots)
+        _MAPS[key] = (m, {}, Router(m))
+    M, _TURN, router = _MAPS[key]
+    return router
+
+def is_turn(p, u, v):
+    k = (p * M.N + u) * M.N + v
+    r = _TURN.get(k)
+    if r is None: r = _TURN[k] = _is_turn(p, u, v)
+    return r
+
+def _is_turn(p, u, v):
+    # 대기 칸·인계 칸 출입은 옆으로 미끄러지는 크랩 주행, 차선 변경(옆 레인으로 비스듬히)은 회전이 아님
+    if M.kind[p] in ("park", "tp") or M.kind[v] in ("park", "tp") or M.kind[u] in ("park", "tp"): return False
+    ax, ay = M.x[u] - M.x[p], M.y[u] - M.y[p]
+    bx, by = M.x[v] - M.x[u], M.y[v] - M.y[u]
+    la, lb = math.hypot(ax, ay), math.hypot(bx, by)
+    if la == 0 or lb == 0: return False
+    return abs((ax * by - ay * bx) / (la * lb)) > 0.5
+
+# ---------------------------------------------------------------- 경로 탐색
+class Router:
+    """Dijkstra(A*). 상태 = (현재 노드, 직전 노드), 비용 = 스텝 수 (한 칸 1, 회전 시 +1). 레인 방향을 따름"""
+    def __init__(self, m):
+        self.m = m; self.cache = {}; self.dcache = {}
+
+    def path(self, src, dst, blocked=None):
+        if src == dst: return [src]
+        key = (src, dst)
+        if not blocked and key in self.cache: return self.cache[key]
+        m = self.m; adj, dead, X, Y = m.adj, m.dead, m.x, m.y
+        gx, gy = X[dst], Y[dst]
+        h = lambda n: abs(X[n] - gx) / CELL
+        best = {(src, -1): 0}; prev = {}
+        pq = [(h(src), 0, 0, src, -1)]; cnt = 1; goal = None
+        while pq:
+            f, d, _, u, p = heapq.heappop(pq)
+            if best.get((u, p), 1e18) < d: continue
+            if u == dst: goal = (u, p); break
+            if dead[u] and u != src: continue
+            for v in adj[u]:
+                if v == p: continue
+                if blocked and v in blocked and v != dst: continue
+                nd = d + 1 + (1 if p >= 0 and is_turn(p, u, v) else 0)
+                k = (v, u)
+                if nd < best.get(k, 1e18):
+                    best[k] = nd; prev[k] = (u, p)
+                    heapq.heappush(pq, (nd + h(v), nd, cnt, v, u)); cnt += 1
+        if goal is None:
+            if not blocked: self.cache[key] = None
+            return None
+        out = []; s = goal
+        while s is not None:
+            out.append(s[0]); s = prev.get(s)
+        out.reverse()
+        if not blocked: self.cache[key] = out
+        return out
+
+    def dist_to(self, dst):
+        """모든 노드에서 dst까지 걸리는 스텝 수 (AGV → 출발지 방향, 방향을 뒤집은 그래프에서 계산)"""
+        if dst in self.dcache: return self.dcache[dst]
+        m = self.m; radj, dead = m.radj, m.dead
+        best = {(dst, -1): 0}; dist = [INF] * m.N; dist[dst] = 0
+        pq = [(0, 0, dst, -1)]; cnt = 1
+        while pq:
+            d, _, u, nx = heapq.heappop(pq)       # nx = 앞으로 갈 다음 노드 (순방향 기준)
+            if best.get((u, nx), 1e18) < d: continue
+            if d < dist[u]: dist[u] = d
+            if dead[u] and u != dst: continue
+            for v in radj[u]:                      # 순방향 간선 v → u
+                if v == nx: continue
+                nd = d + 1 + (1 if nx >= 0 and is_turn(v, u, nx) else 0)
+                if nd < best.get((v, u), 1e18):
+                    best[(v, u)] = nd; heapq.heappush(pq, (nd, cnt, v, u)); cnt += 1
+        self.dcache[dst] = dist
+        return dist
+
+# ---------------------------------------------------------------- 회전 반경
+class Turning:
+    def __init__(self, wheelbase, steer_deg, track):
+        self.L, self.delta, self.track = wheelbase, steer_deg, track
+        self.R = wheelbase / (2 * math.tan(math.radians(steer_deg)))
+        self.R_out = math.hypot(self.R + AGV_WID / 2, AGV_LEN / 2)
+        self.R_in = max(0.0, self.R - track / 2)
+        self.cache = {}
+
+    def extras(self, p, u, v):
+        key = (p, u, v)
+        if key in self.cache: return self.cache[key]
+        ax, ay = M.x[u] - M.x[p], M.y[u] - M.y[p]
+        bx, by = M.x[v] - M.x[u], M.y[v] - M.y[u]
+        la, lb = math.hypot(ax, ay), math.hypot(bx, by)
+        ax, ay, bx, by = ax / la, ay / la, bx / lb, by / lb
+        R = self.R
+        cx = M.x[u] - R * ax + R * bx; cy = M.y[u] - R * ay + R * by
+        lim = self.R_out + 1e-6
+        out = tuple(n for n in M.lanes if n != u and abs(M.x[n] - cx) <= lim and math.hypot(M.x[n] - cx, M.y[n] - cy) <= lim)
+        self.cache[key] = out
+        return out
+
+def expand(path, turning):
+    seq, fp = [path[0]], [()]
+    for i in range(1, len(path)):
+        u = path[i]
+        if i < len(path) - 1 and is_turn(path[i - 1], u, path[i + 1]):
+            ex = turning.extras(path[i - 1], u, path[i + 1])
+            seq += [u, u]; fp += [ex, ex]
+        else:
+            seq.append(u); fp.append(())
+    return seq, fp
+
+def cross_key(a, b, t):
+    """비스듬한 차선 변경끼리 X자로 엇갈리는지 보는 키"""
+    ca, cb, la, lb = M.col[a], M.col[b], M.lane[a], M.lane[b]
+    if ca < 0 or cb < 0 or ca == cb or la == lb or la > 10 or lb > 10: return None
+    return (min(ca, cb), max(ca, cb), min(la, lb), max(la, lb), t)
+
+# ---------------------------------------------------------------- 예약표
+class Table:
+    def __init__(self, safety):
+        self.S = safety
+        self.occ = [[] for _ in range(M.N)]
+        self.e = {}; self.x = {}
+        self.hold = [None] * M.N
+        self.keys = {}
+
+    def unsafe_from(self, n, t, me):
+        S = self.S; L = self.occ[n]
+        i = bisect_left(L, (t - S, -1)); r = INF
+        while i < len(L) and L[i][1] == me: i += 1
+        if i < len(L): r = max(t, L[i][0] - S)
+        h = self.hold[n]
+        if h is not None and h[0] != me: r = min(r, max(t, h[1] - S))
+        return r
+
+    def unsafe_fp(self, n, ex, t, me):
+        r = self.unsafe_from(n, t, me)
+        for m in ex:
+            if r == t: return t
+            x = self.unsafe_from(m, t, me)
+            if x < r: r = x
+        return r
+
+    def free(self, n, ex, t, me):
+        return self.unsafe_fp(n, ex, t, me) > t
+
+    def safe_from(self, n, ex, t, me, tmax):
+        while t <= tmax:
+            if self.unsafe_fp(n, ex, t, me) > t: return t
+            h = self.hold[n]
+            if h is not None and h[0] != me and t >= h[1] - self.S: return INF
+            t += 1
+        return INF
+
+    def move_ok(self, a, b, t, me):
+        """마주 오는 AGV와 자리 바꾸기, 비스듬한 차선 변경끼리 X자로 엇갈리기를 막음"""
+        o = self.e.get((b * M.N + a) * BIG + t)
+        if o is not None and o != me: return False
+        k = cross_key(a, b, t)
+        if k is not None:
+            ow = self.x.get(k)
+            if ow is not None and ow[0] != me: return False
+        return True
+
+    def reserve(self, agv, t0, seq, fp):
+        ks = self.keys.setdefault(agv, [])
+        occ = self.occ
+        for i, n in enumerate(seq):
+            t = t0 + i
+            for m in (n,) + tuple(fp[i]):
+                L = occ[m]; item = (t, agv)
+                j = bisect_left(L, item)
+                if j < len(L) and L[j] == item: continue
+                L.insert(j, item); ks.append((0, m, t))
+            if i + 1 < len(seq) and seq[i + 1] != n:
+                k = (n * M.N + seq[i + 1]) * BIG + t; self.e[k] = agv; ks.append((1, k, t))
+                ck = cross_key(n, seq[i + 1], t)
+                if ck is not None: self.x[ck] = (agv,); ks.append((2, ck, t))
+
+    def cancel_after(self, agv, t):
+        keep = []
+        for kind, k, tt in self.keys.get(agv, []):
+            if tt > t or (kind != 0 and tt >= t):
+                if kind == 0:
+                    L = self.occ[k]; j = bisect_left(L, (tt, agv))
+                    if j < len(L) and L[j] == (tt, agv): del L[j]
+                elif kind == 1:
+                    if self.e.get(k) == agv: del self.e[k]
+                else:
+                    if self.x.get(k) == (agv,): del self.x[k]
+            else:
+                keep.append((kind, k, tt))
+        self.keys[agv] = keep
+
+    def prune(self, t):
+        lim = t - 3 - self.S
+        for agv, ks in self.keys.items():
+            self.keys[agv] = [x for x in ks if x[2] >= lim]
+        if t % 200 == 0:
+            for L in self.occ:
+                if L and L[0][0] < lim:
+                    j = bisect_left(L, (lim, -1)); del L[:j]
+
+def timed_plan(tab, me, seq, fp, t0, horizon, not_before=None, restart=0):
+    """경로 고정, 기다리며 가장 빨리 끝나는 시간표 (SIPP).
+    not_before: {인덱스: 시각} 그 인덱스를 그 시각 전에는 떠날 수 없음 (크레인 준비 전 인계 불가)
+    restart: 멈췄다가 다시 출발할 때 더 걸리는 스텝 (가감속 손실)"""
+    last = len(seq) - 1
+    if not tab.free(seq[0], fp[0], t0, me): return None
+    tmax = t0 + horizon
+    nb = not_before or {}
+    pq = [(t0, 0)]; parent = {(0, t0): None}; seen = {}; done = set()
+    goal = None
+    while pq:
+        t, i = heapq.heappop(pq)
+        if (i, t) in done: continue
+        done.add((i, t))
+        if i == last: goal = (i, t); break
+        n, nx = seq[i], seq[i + 1]; ex, exn = fp[i], fp[i + 1]
+        same = nx == n
+        end_i = min(tab.unsafe_fp(n, ex, t + 1, me) - 1, tmax)
+        a = t + 1
+        lo = nb.get(i)
+        if lo is not None and lo + 1 > a: a = lo + 1
+        while a <= end_i + 1:
+            a = tab.safe_from(nx, exn, a, me, end_i + 1)
+            if a > end_i + 1: break
+            # 멈춰 있다가 출발하면 가감속 손실만큼 더 서 있어야 함 (같은 노드에 머무는 인계·회전은 제외)
+            if restart and not same and a > t + 1 and a < t + 1 + restart + 1:
+                a = t + 1 + restart + 1
+                continue
+            if same or tab.move_ok(n, nx, a - 1, me):
+                iv = tab.unsafe_fp(nx, exn, a, me)
+                b = seen.get((i + 1, iv))
+                if b is None or a < b:
+                    seen[(i + 1, iv)] = a; parent[(i + 1, a)] = (i, t)
+                    heapq.heappush(pq, (a, i + 1))
+                a = iv + 1
+            else:
+                a += 1
+    if goal is None: return None
+    idx = []; s = goal
+    while True:
+        p = parent[s]
+        if p is None: idx.append(s[0]); break
+        idx.append(s[0]); idx.extend([p[0]] * (s[1] - p[1] - 1))
+        s = p
+    idx.reverse()
+    return idx
+
+def first_conflict(tab, me, seq, fp, t0):
+    for i in range(len(seq)):
+        t = t0 + i
+        if not tab.free(seq[i], fp[i], t, me): return i
+        if i + 1 < len(seq) and seq[i + 1] != seq[i] and not tab.move_ok(seq[i], seq[i + 1], t, me): return i + 1
+    return -1
+
+# ---------------------------------------------------------------- 작업 생성
+def _near_blocks(cx, k=6):
+    return sorted(range(len(BLOCK_X)), key=lambda b: (abs(BLOCK_X[b] - cx), b))[:k]
+
+def generate_tasks(cfg):
+    """mode = crane: 크레인마다 작업 순서 (운영 시간 ÷ 작업 주기 개), 블록은 크레인과 가까운 6개 블록 중 무작위
+       mode = random: 비교용 (평균 3600/물동량 초 간격 무작위 발생, 크레인 차례로, 블록 23개 중 무작위)"""
+    mode = cfg.get("task_mode", "crane")
+    minutes = float(cfg.get("minutes", 60)); ratio = float(cfg.get("unload_ratio", 50)) / 100.0
+    n_cr = int(cfg.get("n_cranes", 12))
+    rng = random.Random(int(cfg.get("seed", 1)))
+    xs = crane_x(n_cr)
+    out = []
+    if mode == "crane":
+        cycle = float(cfg.get("crane_cycle_s", 90))
+        per = max(1, int(minutes * 60 // cycle))
+        for k in range(n_cr):
+            near = _near_blocks(xs[k])
+            for i in range(per):
+                unload = rng.random() < ratio
+                b = rng.choice(near)
+                q, bl = f"QC{k + 1}", f"B{b + 1}"
+                out.append({"id": 0, "t": None, "seq": i + 1, "type": "양하" if unload else "적하",
+                            "o": q if unload else bl, "d": bl if unload else q})
+        for j, x in enumerate(out): x["id"] = j + 1
+    else:
+        rate = float(cfg.get("rate", 150)); t = 0.0; q = 0
+        if rate <= 0: return out
+        while True:
+            t += rng.expovariate(rate / 3600.0)
+            if t >= minutes * 60: break
+            k = q % n_cr; q += 1
+            b = rng.randrange(len(BLOCK_X))
+            unload = rng.random() < ratio
+            qc, bl = f"QC{k + 1}", f"B{b + 1}"
+            out.append({"id": len(out) + 1, "t": int(t), "seq": None, "type": "양하" if unload else "적하",
+                        "o": qc if unload else bl, "d": bl if unload else qc})
+    return out
+
+def generate_tasks_json(cfg_json):
+    return json.dumps(generate_tasks(json.loads(cfg_json)), ensure_ascii=False)
+
+# ---------------------------------------------------------------- 시뮬레이션
+def simulate(strategy, P, tasks_in, turning):
+    STEP_S = P["step_s"]; T = P["T"]; DW = P["dwell"]; S = P["safety"]
+    n_agv = P["n_agv"]; rule = P["rule"]; w = P["w"]; router = P["router"]
+    CYC = P["cycle_steps"]; LOOK = P["lookahead"]; RESTART = P["restart"]; mode = P["task_mode"]
+    tab = Table(S)
+    use_tab = strategy != "none"
+    NC = len(M.cranes)
+    # 작업 정리
+    tasks = []
+    for k in tasks_in:
+        if k["o"] in M.crane_by_label:
+            cr, bl, unload = M.crane_by_label[k["o"]], M.block_by_label[k["d"]], True
+        else:
+            cr, bl, unload = M.crane_by_label[k["d"]], M.block_by_label[k["o"]], False
+        tasks.append({"id": k["id"], "crane": cr, "block": bl, "unload": unload, "type": k["type"],
+                      "t": int(math.ceil(k["t"] / STEP_S - 1e-9)) if k.get("t") is not None else None,
+                      "o_label": k["o"], "d_label": k["d"]})
+    by_crane = [[x for x in tasks if x["crane"] == c] for c in range(NC)]
+    if mode == "random":
+        for c in range(NC): by_crane[c].sort(key=lambda x: (x["t"], x["id"]))
+    for c in range(NC):
+        for i, x in enumerate(by_crane[c]): x["cseq"] = i
+    crane_ready = [0] * NC           # 이 크레인이 다음 인계를 시작할 수 있는 가장 이른 시각
+    crane_next = [0] * NC            # 다음에 배정할 작업 번호 (크레인 안 순서)
+    crane_rr = [0] * NC              # 크레인 아래 작업레인 고르기 (차례대로)
+    block_rr = [0] * len(M.blocks)
+    crane_wait = [0] * NC
+    # AGV 처음 위치: 대기 장소 띠에 고르게
+    n_park = len(M.park)
+    agvs = []
+    for i in range(n_agv):
+        s = M.park[int((i + 0.5) * n_park / n_agv)]
+        agvs.append({"id": i + 1, "seq": [s], "fp": [()], "code": "p", "t0": 0, "slot": s, "job_end": 0, "idle_since": 0,
+                     "jobs": 0, "empty_m": 0.0, "loaded_m": 0.0, "busy": 0, "load": (-1, -1)})
+        if use_tab: tab.hold[s] = (i + 1, 0)
+    hist = [[] for _ in agvs]; codes = [[] for _ in agvs]
+    events = []
+    stats = {"reroutes": 0, "dev_D": 0, "dev_base": 0, "short_steps": 0, "actual_steps": 0, "wait_steps": 0,
+             "q_steps": 0, "lane_steps": 0, "loc": {}}
+    JIT = P.get("jit", False); JIT_SLACK = P.get("jit_slack", 0); jit_hold = [0]
+    T_cap = T + int(math.ceil(6 * 3600 / STEP_S))
+
+    def pos(a, t):
+        k = t - a["t0"]; s = a["seq"]
+        return s[k] if 0 <= k < len(s) else s[-1] if k >= len(s) else s[0]
+
+    def code_at(a, t):
+        k = t - a["t0"]
+        return a["code"][k] if 0 <= k < len(a["code"]) else "p"
+
+    def fp_at(a, t):
+        k = t - a["t0"]
+        return a["fp"][k] if 0 <= k < len(a["fp"]) else ()
+
+    def remaining_by_crane():
+        return [len(by_crane[c]) - crane_next[c] for c in range(NC)]
+
+    def pick_slots(dest):
+        """일을 마친 뒤 갈 대기 칸: 남은 작업이 있는 크레인 가운데 (남은 작업 많을수록, 가까울수록) 점수가 좋은 크레인 근처 빈 칸"""
+        used = {a["slot"] for a in agvs if a["slot"] is not None}
+        rem = remaining_by_crane(); mr = max(rem)
+        if mr > 0:
+            # 거리 100m를 남은 작업 비율 0.5와 같게 봄
+            c = min((i for i in range(NC) if rem[i] > 0),
+                    key=lambda i: abs(M.cranes[i]["x"] - M.x[dest]) / 200 - rem[i] / mr)
+            tx = M.cranes[c]["x"] + 30          # 크레인 조금 오른쪽(작업레인이 ← 방향이라 들어가기 좋은 쪽)
+        else:
+            tx = M.x[dest]
+        return sorted((s for s in M.park if s not in used), key=lambda s: (abs(M.x[s] - tx), s))[:2]
+
+    def endpoints(task):
+        c = M.cranes[task["crane"]]
+        lane_order = [(crane_rr[task["crane"]] + j) % 6 for j in range(6)]
+        crane_nodes = [c["nodes"][5 - j] for j in lane_order]      # 대기 장소에 가까운 아래 레인부터 차례로
+        blk = M.blocks[task["block"]]
+        r = block_rr[task["block"]]
+        bslots = [blk["slots"][(r + j) % len(blk["slots"])] for j in range(len(blk["slots"]))]
+        return crane_nodes, bslots
+
+    def build_full(cur, o, d, slot, legs=None):
+        if legs is None:
+            legs = [router.path(cur, o), router.path(o, d), router.path(d, slot)]
+        if any(l is None for l in legs): return None
+        e1, f1 = expand(legs[0], turning); e2, f2 = expand(legs[1], turning); e3, f3 = expand(legs[2], turning)
+        seq = e1 + [o] * DW + e2[1:] + [d] * DW + e3[1:]
+        fp = f1 + [()] * DW + f2[1:] + [()] * DW + f3[1:]
+        code = "e" * len(e1) + "h" * DW + "l" * (len(e2) - 1) + "h" * DW + "e" * (len(e3) - 1)
+        b1 = len(e1) - 1; b2 = b1 + DW; b3 = b2 + len(e2) - 1; b4 = b3 + DW
+        return seq, fp, code, (b1, b2, b3, b4), legs
+
+    def leg_of(i, bounds):
+        b1, b2, b3, b4 = bounds
+        if i <= b1: return 0
+        if b2 < i <= b3: return 1
+        if i > b4: return 2
+        return -1
+
+    def try_plan(a, task, t, o, d, ready):
+        old = (a["seq"], a["fp"], a["code"], a["t0"], a["slot"], tab.hold[a["slot"]] if a["slot"] is not None else None)
+        kk = t - a["t0"]
+        lo = max(0, min(kk, len(a["seq"]) - 1))
+        rem, remfp, remcode = a["seq"][lo:], a["fp"][lo:], a["code"][lo:]
+        moving = len(rem) > 1
+        if a["slot"] is not None: tab.hold[a["slot"]] = None
+        a["slot"] = None
+        slots = pick_slots(d) or [old[4]]
+        ks = [k for k in (0, 1, 3, 6) if k < len(rem)] if moving else [0]
+        for k in ks:
+            ts = t + k; cur = rem[k]
+            if use_tab: tab.cancel_after(a["id"], ts)
+            for slot in slots:
+                built = build_full(cur, o, d, slot)
+                if built is None: continue
+                seq, fp, code, bounds, legs = built
+                reroutes = 0
+                cands_ = [(built, 0)]
+                if strategy == "reschedule" and k == 0 and slot == slots[0]:
+                    blocked = [set(), set(), set()]
+                    for _ in range(5):
+                        j = first_conflict(tab, a["id"], seq, fp, ts)
+                        if j < 0: break
+                        L = leg_of(j, bounds); node = seq[j]
+                        if L < 0 or M.dead[node] or node == legs[L][0] or node == legs[L][-1]: break
+                        blocked[L].add(node)
+                        ends = [(cur, o), (o, d), (d, slot)][L]
+                        np_ = router.path(ends[0], ends[1], blocked[L])
+                        if np_ is None: break
+                        nl = list(legs); nl[L] = np_
+                        b2 = build_full(cur, o, d, slot, nl)
+                        if b2 is None: break
+                        seq, fp, code, bounds, legs = b2
+                        reroutes += 1
+                    if reroutes: cands_.append(((seq, fp, code, bounds, legs), reroutes))
+                # 크레인 쪽 인계는 크레인이 준비된 뒤에 시작
+                if use_tab:
+                    # 후보(원래 경로, 우회 경로)마다 기다림을 넣은 시간표를 구해 내리기 끝 시각이 가장 빠른 것 채택
+                    best_ = None
+                    for (bt, rr) in cands_:
+                        hi_ = bt[3][0] if task["unload"] else bt[3][2]
+                        ix = timed_plan(tab, a["id"], bt[0], bt[1], ts, horizon=len(bt[0]) * 3 + 400 + max(0, ready - ts),
+                                        not_before={hi_: ready}, restart=RESTART)
+                        if ix is None: continue
+                        de = ix.index(bt[3][3])
+                        if best_ is None or de < best_[0]: best_ = (de, ix, bt, rr)
+                    if best_ is None: continue
+                    _, idx, bt, reroutes = best_
+                    seq, fp, code, bounds, legs = bt
+                    hi = bounds[0] if task["unload"] else bounds[2]
+                else:
+                    hi = bounds[0] if task["unload"] else bounds[2]
+                    # 통제 없음: 다른 AGV는 무시, 크레인 준비와 가감속만 반영
+                    idx = []; tcur = ts
+                    for i_ in range(len(seq)):
+                        idx.append(i_)
+                        if i_ == hi:
+                            gap = ready - (ts + len(idx) - 1)
+                            if gap > 0: idx.extend([i_] * (gap + RESTART))
+                tseq = [seq[i] for i in idx]; tfp = [fp[i] for i in idx]
+                # 정지 코드: q = 크레인 준비 대기(크레인 인계 지점에서 크레인을 기다림), w = 레인 혼잡 대기
+                tcode = [(("q" if i == hi else "w") if j > 0 and i == idx[j - 1] else code[i]) for j, i in enumerate(idx)]
+                if use_tab:
+                    tab.reserve(a["id"], ts, tseq, tfp)
+                    tab.hold[slot] = (a["id"], ts + len(tseq) - 1)
+                pick_s = ts + idx.index(bounds[0]); pick_e = ts + idx.index(bounds[1])
+                drop_s = ts + idx.index(bounds[2]); drop_e = ts + idx.index(bounds[3])
+                hand_s = (pick_e - DW) if task["unload"] else (drop_e - DW)   # 크레인 인계 시작
+                a["seq"] = rem[:k] + tseq; a["fp"] = remfp[:k] + tfp
+                a["code"] = remcode[:k] + "".join(tcode); a["t0"] = t; a["slot"] = slot
+                a["job_end"] = drop_e; a["idle_since"] = drop_e; a["load"] = (pick_e, drop_e)
+                short = build_full(cur, o, d, slot)
+                stats["short_steps"] += short[3][3]
+                stats["actual_steps"] += drop_e - ts
+                jd = idx.index(bounds[3])
+                qw = lw = 0
+                for j in range(1, jd + 1):
+                    if idx[j] != idx[j - 1]: continue
+                    if idx[j] == hi: qw += 1; loc = "crane"
+                    else:
+                        # 레인 혼잡 대기: 멈춘 곳의 종류로 나눔
+                        lw += 1; nd_ = seq[idx[j]]; kd = M.kind[nd_]
+                        if kd == "lane": loc = "work" if M.lane[nd_] < 6 else "travel"
+                        elif kd in ("pass", "park", "tp"): loc = kd
+                        else: loc = "other"
+                    stats["loc"][loc] = stats["loc"].get(loc, 0) + 1
+                stats["wait_steps"] += qw + lw; stats["q_steps"] += qw; stats["lane_steps"] += lw
+                D = len(set(seq) - set(short[0])) + len(set(short[0]) - set(seq))
+                stats["dev_D"] += D; stats["dev_base"] += len(set(short[0]))
+                stats["reroutes"] += reroutes
+                waits = sum(1 for j in range(1, len(idx)) if idx[j] == idx[j - 1])
+                task.update(agv=a["id"], assign=t, pick_s=pick_s, pick_e=pick_e, drop_s=drop_s, drop_e=drop_e,
+                            waits=waits, qwaits=qw, lwaits=lw, short=short[3][3], actual=drop_e - ts, reroutes=reroutes, D=D, hand_s=hand_s, o_node=o, d_node=d)
+                return True
+            if use_tab:
+                tab.cancel_after(a["id"], t)
+                tab.reserve(a["id"], t, rem, remfp)
+        a["seq"], a["fp"], a["code"], a["t0"], a["slot"] = old[0], old[1], old[2], old[3], old[4]
+        if old[5] is not None: tab.hold[old[4]] = old[5]
+        return False
+
+    def try_assign_task(task, t):
+        c = task["crane"]
+        ready = max(crane_ready[c], task["t"] if task["t"] is not None else 0)
+        crane_nodes, bslots = endpoints(task)
+        cands = [a for a in agvs if t >= a["job_end"]]
+        if not cands: return False
+        for cn in crane_nodes[:2]:
+            for bs in bslots[:2]:
+                o, d = (cn, bs) if task["unload"] else (bs, cn)
+                dist = router.dist_to(o)
+                ds = {a["id"]: dist[pos(a, t)] for a in cands}
+                idle = {a["id"]: t - a["idle_since"] for a in cands}
+                md = max(v for v in ds.values() if v < INF) if any(v < INF for v in ds.values()) else 1
+                md = md or 1; mi = max(idle.values()) or 1
+                if rule == "nearest": key = lambda a: (ds[a["id"]], -idle[a["id"]], a["id"])
+                elif rule == "longest": key = lambda a: (-idle[a["id"]], ds[a["id"]], a["id"])
+                else: key = lambda a: (w * min(ds[a["id"]], md) / md - (1 - w) * idle[a["id"]] / mi, a["id"])
+                order = sorted(cands, key=key)
+                if JIT:
+                    # 크레인 인계 지점까지 예상 도착 시각 = 지금 + (AGV→출발지) [+ 인계 + 블록→크레인 (적하)]
+                    extra = 0 if task["unload"] else DW + router.dist_to(d)[o]
+                    best_eta = min((ds[x["id"]] for x in order if ds[x["id"]] < INF), default=INF)
+                    if best_eta < INF and t + best_eta + extra + RESTART + JIT_SLACK < ready:
+                        jit_hold[0] += 1
+                        return False
+                for a in order[:6]:
+                    if ds[a["id"]] >= INF: continue
+                    if try_plan(a, task, t, o, d, ready):
+                        a["jobs"] += 1
+                        crane_wait[c] += max(0, task["hand_s"] - ready)
+                        task["crane_wait"] = max(0, task["hand_s"] - ready)
+                        crane_ready[c] = task["hand_s"] + max(CYC, DW)
+                        crane_rr[c] += 1; block_rr[task["block"]] += 1
+                        if len(events) < 600:
+                            msg = f"{task['type']} #{task['id']} {task['o_label']}→{task['d_label']} 배정"
+                            if task["reroutes"]: msg += f" · 재경로 {task['reroutes']}회"
+                            if task["waits"]: msg += f" · 대기 {round(task['waits'] * STEP_S)}초"
+                            events.append([t, a["id"], "assign" if not task["waits"] and not task["reroutes"] else ("reroute" if task["reroutes"] else "wait"), msg])
+                        return True
+        return False
+
+    queue = []; assigned = []; conflicts = []; active_pairs = set(); series = []
+    released = 0
+    t = -1; capped = False
+    min_step = max(1, int(round(60 / STEP_S)))
+    while True:
+        t += 1
+        if use_tab and t % 50 == 0: tab.prune(t)
+        # 작업 내보내기
+        if mode == "crane":
+            for c in range(NC):
+                # 크레인마다 아직 인계가 끝나지 않은 배정 작업 + 대기 작업이 LOOK개가 될 때까지 다음 작업을 내보냄
+                inflight = sum(1 for x in by_crane[c][:crane_next[c]] if x.get("hand_s") is None or x["hand_s"] + DW > t)
+                inflight += sum(1 for x in queue if x["crane"] == c)
+                while inflight < LOOK and crane_next[c] + sum(1 for x in queue if x["crane"] == c) < len(by_crane[c]):
+                    nxt = by_crane[c][crane_next[c] + sum(1 for x in queue if x["crane"] == c)]
+                    nxt["release"] = t; queue.append(nxt); inflight += 1
+        else:
+            for c in range(NC):
+                while True:
+                    j = crane_next[c] + sum(1 for x in queue if x["crane"] == c)
+                    if j < len(by_crane[c]) and by_crane[c][j]["t"] <= t:
+                        by_crane[c][j]["release"] = by_crane[c][j]["t"]; queue.append(by_crane[c][j])
+                    else: break
+        # 배차: 크레인 안 순서를 지키며, 앞 작업이 막혀도 다른 크레인 작업은 시도
+        if queue and any(t >= a["job_end"] for a in agvs):
+            queue.sort(key=lambda x: (max(crane_ready[x["crane"]], x["release"]), x["id"]))
+            done_c = set(); keep = []
+            for task in queue:
+                c = task["crane"]
+                if c in done_c or task["cseq"] != crane_next[c] or not any(t >= a["job_end"] for a in agvs):
+                    keep.append(task); continue
+                if try_assign_task(task, t):
+                    crane_next[c] += 1; assigned.append(task)
+                else:
+                    keep.append(task); done_c.add(c)
+            queue = keep
+        # 위치 기록 + 충돌 검사
+        occ = {}; now_pairs = set()
+        for i, a in enumerate(agvs):
+            p = pos(a, t); hist[i].append(p); c_ = code_at(a, t); codes[i].append(c_)
+            if c_ != "p": a["busy"] += 1
+            if t > 0:
+                q = hist[i][t - 1]
+                if q != p:
+                    dm = M.dist_m(p, q)
+                    if a["load"][0] <= t <= a["load"][1]: a["loaded_m"] += dm
+                    else: a["empty_m"] += dm
+            for n in (p,) + tuple(fp_at(a, t)):
+                if n in occ:
+                    for o in occ[n]: now_pairs.add((o, a["id"], n))
+                    occ[n].append(a["id"])
+                else: occ[n] = [a["id"]]
+        if t > 0:
+            moves = {}; crosses = {}
+            for i, a in enumerate(agvs):
+                q, p = hist[i][t - 1], hist[i][t]
+                if q != p:
+                    o = moves.get((p, q))
+                    if o is not None: now_pairs.add((min(o, a["id"]), max(o, a["id"]), -1))
+                    moves[(q, p)] = a["id"]
+                    ck = cross_key(q, p, t)
+                    if ck is not None:
+                        o = crosses.get(ck)
+                        if o is not None and o[1] != (q, p): now_pairs.add((min(o[0], a["id"]), max(o[0], a["id"]), -2))
+                        crosses[ck] = (a["id"], (q, p))
+        pairs = {(x, y) for x, y, _ in now_pairs}
+        for x, y, n in sorted(now_pairs):
+            if (x, y) not in active_pairs:
+                if len(conflicts) < 5000:
+                    conflicts.append([t, x, y, M.label[n] if n >= 0 else ("마주침" if n == -1 else "엇갈림")])
+                active_pairs.add((x, y))
+        active_pairs &= pairs
+        all_assigned = all(crane_next[c] >= len(by_crane[c]) for c in range(NC))
+        finished = all_assigned and not queue and all(t >= a["t0"] + len(a["seq"]) - 1 for a in agvs)
+        if t >= T_cap and not finished: capped = True
+        if t % min_step == 0 or finished or capped:
+            series.append([round(t * STEP_S), sum(1 for x in assigned if x["drop_e"] <= t), len(queue)])
+        if finished or capped: break
+    T_end = t
+
+    done = [x for x in assigned if x["drop_e"] <= T_end]
+    mk = max((x["drop_e"] for x in done), default=0)
+    hours = mk * STEP_S / 3600
+    rel = lambda x: x.get("release", 0)
+    wait_task = [(x["pick_s"] - rel(x)) * STEP_S for x in done]
+    lead = [(x["drop_e"] - rel(x)) * STEP_S for x in done]
+    jobs = [a["jobs"] for a in agvs]; mean = sum(jobs) / len(jobs)
+    std = math.sqrt(sum((j - mean) ** 2 for j in jobs) / len(jobs))
+    cw_total = sum(crane_wait) * STEP_S
+    # 크레인 생산성: 크레인별 첫 인계 시작 ~ 마지막 인계 끝(+작업 주기) 구간
+    CY = max(CYC, DW); win = []; prods = []; cw_win = 0
+    for c in range(NC):
+        hs = sorted(x["hand_s"] for x in done if x["crane"] == c)
+        if not hs: continue
+        span = (hs[-1] + CY - hs[0]) * STEP_S
+        win.append(span); prods.append(len(hs) / (span / 3600))
+        cw_win += sum(x.get("crane_wait", 0) for x in done if x["crane"] == c and x["hand_s"] > hs[0])
+    na = max(1, len(assigned))
+    lane_d = sorted(x.get("lwaits", 0) * STEP_S for x in done)
+    p90l = lane_d[int(0.9 * (len(lane_d) - 1))] if lane_d else 0
+    agv_lane = [0.0] * len(agvs); agv_n = [0] * len(agvs)
+    for x in done:
+        agv_lane[x["agv"] - 1] += x.get("lwaits", 0) * STEP_S; agv_n[x["agv"] - 1] += 1
+    agv_lane_mean = [round(agv_lane[i] / agv_n[i], 1) if agv_n[i] else 0 for i in range(len(agvs))]
+    # AGV별 지연 분포용: 작업별 지연(실제 - 최단은 따로 못 구하므로 정지 대기 초)
+    delays = sorted(x.get("waits", 0) * STEP_S for x in done)
+    p90 = delays[int(0.9 * (len(delays) - 1))] if delays else 0
+    res = {
+        "conflicts": len(conflicts),
+        "makespan_s": round(mk * STEP_S), "makespan_min": round(mk * STEP_S / 60, 1),
+        "completed": len(done),
+        "throughput": round(len(done) / hours, 1) if hours else 0,
+        "crane_prod": round(sum(prods) / len(prods), 1) if prods else 0,
+        "crane_prod_min": round(min(prods), 1) if prods else 0,
+        "crane_prod_maxc": round(max(prods), 1) if prods else 0,
+        "crane_prod_mk": round(len(done) / NC / hours, 1) if hours else 0,
+        "crane_prod_max": round(3600 / (max(CYC, DW) * STEP_S), 1),
+        "crane_wait_min": round(cw_total / 60, 1),
+        "crane_wait_per_job": round(cw_total / max(1, len(done)), 1),
+        "crane_wait_ratio": round(cw_win * STEP_S / max(1e-9, sum(win)) * 100, 1) if win else 0,
+        "crane_wait_in_win": round(cw_win * STEP_S / max(1, len(done) - len(win)), 1),
+        "assigned": len(assigned), "unfinished": len(tasks) - len(done), "capped": capped,
+        "task_wait_s": round(sum(wait_task) / max(1, len(wait_task)), 1),
+        "lead_s": round(sum(lead) / max(1, len(lead)), 1),
+        "delay_rate": round((stats["actual_steps"] - stats["short_steps"]) / max(1, stats["short_steps"]) * 100, 1),
+        "delay_lane": round((stats["actual_steps"] - stats["q_steps"] - stats["short_steps"]) / max(1, stats["short_steps"]) * 100, 1),
+        "stop_wait_s": round(stats["wait_steps"] * STEP_S),
+        "stop_wait_per_job": round(stats["wait_steps"] * STEP_S / na, 1),
+        "crane_ready_wait_per_job": round(stats["q_steps"] * STEP_S / na, 1),
+        "lane_wait_per_job": round(stats["lane_steps"] * STEP_S / na, 1),
+        "wait_loc": {k: round(v * STEP_S / na, 1) for k, v in sorted(stats["loc"].items(), key=lambda kv: -kv[1])},
+        "stop_p90": round(p90, 1),
+        "lane_p90": round(p90l, 1),
+        "jit_holds": jit_hold[0],
+        "reroutes": stats["reroutes"],
+        "dev_rate": round(stats["dev_D"] / max(1, stats["dev_base"]) * 100, 2),
+        "empty_km": round(sum(a["empty_m"] for a in agvs) / 1000, 2),
+        "loaded_km": round(sum(a["loaded_m"] for a in agvs) / 1000, 2),
+        "util": round(sum(a["busy"] for a in agvs) / max(1, len(agvs) * (T_end + 1)) * 100, 1),
+        "job_std": round(std, 2),
+    }
+    res["total_km"] = round(res["empty_km"] + res["loaded_km"], 2)
+    res["empty_ratio"] = round(res["empty_km"] / max(0.001, res["total_km"]) * 100, 1)
+    tasks_out = [{"id": x["id"], "agv": x.get("agv"), "t": rel(x), "assign": x.get("assign"), "pick_s": x.get("pick_s"),
+                  "pick_e": x.get("pick_e"), "drop_s": x.get("drop_s"), "drop_e": x.get("drop_e"),
+                  "waits": x.get("waits", 0), "qwaits": x.get("qwaits", 0), "reroutes": x.get("reroutes", 0), "D": x.get("D", 0),
+                  "crane_wait": x.get("crane_wait", 0), "crane": x["crane"]} for x in tasks]
+    return {"metrics": res, "T": T_end, "pos": hist, "codes": ["".join(c) for c in codes],
+            "jobs": [a["jobs"] for a in agvs], "agv_lane_wait": agv_lane_mean, "tasks": tasks_out, "events": events,
+            "conflict_list": conflicts[:400], "series": series}
+
+def map_json():
+    return {
+        "nodes": [{"x": M.x[i], "y": M.y[i], "k": M.kind[i], "l": M.label[i]} for i in range(M.N)],
+        "lanes": M.lane_info, "cols": COLS, "cell": CELL, "quay": QUAY, "berths": BERTHS,
+        "band": [BAND_TOP, BAND_BOT], "tp_top": TP_TOP, "slot_w": SLOT_W, "slot_l": SLOT_L,
+        "agv_len": AGV_LEN, "agv_wid": AGV_WID, "one_way": M.one_way,
+        "cranes": [{"x": c["x"], "l": c["label"]} for c in M.cranes],
+        "blocks": [{"x": b["x"], "l": b["label"], "slots": b["slots"]} for b in M.blocks],
+        "park": M.park,
+    }
+
+def map_json_str(cfg_json="{}"):
+    cfg = json.loads(cfg_json or "{}")
+    use_map(cfg.get("one_way", True), int(cfg.get("n_cranes", 12)), int(cfg.get("tp_slots", 4)))
+    return json.dumps(map_json(), ensure_ascii=False, separators=(",", ":"))
+
+def _num(cfg, key, lo, hi, default, errs, name, integer=False):
+    v = cfg.get(key, default)
+    try: v = float(v)
+    except (TypeError, ValueError):
+        errs.append(f"{name} 값이 숫자가 아닙니다."); return default
+    if not math.isfinite(v) or v < lo or v > hi:
+        errs.append(f"{name}: {lo:g}~{hi:g} 사이로 입력하세요."); return default
+    return int(round(v)) if integer else v
+
+def safety_from_physics(speed, decel=1.0, reaction=1.0, margin=2.0):
+    """앞차와 띄울 칸 수: 차 길이 + 제동거리(v²/2a) + 반응 거리(v×t) + 여유 → 한 칸 20m 단위로 올림, 바로 뒤 칸은 기본이라 1을 뺌"""
+    need = AGV_LEN + speed ** 2 / (2 * decel) + speed * reaction + margin
+    return max(0, math.ceil(need / CELL) - 1), round(need, 1)
+
+def run_simulation(cfg_json):
+    t_start = time.time()
+    cfg = json.loads(cfg_json)
+    errs = []
+    n_agv = _num(cfg, "n_agv", 1, 120, 60, errs, "AGV 대수", True)
+    speed = _num(cfg, "speed", 1, 6, 4, errs, "직진 속도")
+    minutes = _num(cfg, "minutes", 5, 120, 60, errs, "운영 시간", True)
+    handling = _num(cfg, "handling_s", 0, 120, 20, errs, "인계 작업 시간")
+    w = _num(cfg, "w", 0, 1, 0.75, errs, "가중치 w")
+    L = _num(cfg, "wheelbase", 4, 14, 10, errs, "휠베이스")
+    delta = _num(cfg, "steer", 10, 45, 30, errs, "최대 조향각")
+    track = _num(cfg, "track", 1.5, 3.0, 2.6, errs, "윤거")
+    cycle_s = _num(cfg, "crane_cycle_s", 30, 300, 90, errs, "크레인 작업 주기")
+    look_raw = cfg.get("lookahead", "auto")
+    look = None if look_raw == "auto" else _num(cfg, "lookahead", 1, 6, 5, errs, "크레인당 동시 배정 상한", True)
+    jit = bool(cfg.get("jit", True))
+    jit_slack_s = _num(cfg, "jit_slack_s", 0, 300, 60, errs, "보내는 시각 여유")
+    rate = _num(cfg, "rate", 1, 1000, 150, errs, "시간당 물동량")
+    accel = _num(cfg, "accel", 0, 3, 1.0, errs, "가속도")
+    n_cr = int(cfg.get("n_cranes", 12)); tp_slots = int(cfg.get("tp_slots", 4))
+    one_way = bool(cfg.get("one_way", True))
+    mode = cfg.get("task_mode", "crane")
+    if n_cr not in (9, 12): errs.append("크레인 수는 9 또는 12입니다.")
+    if tp_slots not in (1, 4): errs.append("블록 인계 칸은 1 또는 4입니다.")
+    if mode not in ("crane", "random"): errs.append("작업 생성 방식이 올바르지 않습니다.")
+    rule = cfg.get("rule", "nearest")
+    if rule not in ("nearest", "longest", "mixed"): errs.append("배차 규칙이 올바르지 않습니다.")
+    saf = cfg.get("safety", "auto")
+    if errs: return json.dumps({"errors": errs[:8]}, ensure_ascii=False)
+    router = use_map(one_way, n_cr, tp_slots)
+    if look is None: look = max(1, min(6, n_agv // n_cr))       # 상한 자동 = AGV 대수 ÷ 운영 크레인 수
+    bad = M.check_connected()
+    if bad: return json.dumps({"errors": [f"길이 끊긴 곳이 있습니다: {', '.join(bad[:5])}"]}, ensure_ascii=False)
+    if saf == "auto":
+        safety, gap_need = safety_from_physics(speed)
+    else:
+        try: safety = int(saf); gap_need = None
+        except (TypeError, ValueError): return json.dumps({"errors": ["안전 여유 값이 올바르지 않습니다."]}, ensure_ascii=False)
+        if not 0 <= safety <= 3: return json.dumps({"errors": ["안전 여유는 0~3 스텝입니다."]}, ensure_ascii=False)
+    tasks = cfg.get("tasks")
+    if tasks is None: tasks = generate_tasks(dict(cfg, n_cranes=n_cr, task_mode=mode))
+    clean = []
+    if not isinstance(tasks, list): tasks = []; errs.append("작업 목록 형식이 올바르지 않습니다.")
+    for k, x in enumerate(tasks):
+        try: o, d = str(x["o"]), str(x["d"])
+        except (KeyError, TypeError): errs.append(f"{k+1}번째 작업 형식이 올바르지 않습니다."); continue
+        oc, dc = o in M.crane_by_label, d in M.crane_by_label
+        ob, db = o in M.block_by_label, d in M.block_by_label
+        if not ((oc and db) or (ob and dc)):
+            errs.append(f"작업 #{x.get('id', k+1)}: 크레인(QC1~QC{n_cr})과 블록(B1~B23) 사이 작업만 가능합니다."); continue
+        tt = x.get("t")
+        if mode == "random":
+            try: tt = float(tt)
+            except (TypeError, ValueError): errs.append(f"작업 #{x.get('id', k+1)}: 발생 시각이 필요합니다."); continue
+            if not (0 <= tt < minutes * 60): errs.append(f"작업 #{x.get('id', k+1)}: 발생 시각은 0~{minutes*60-1}초"); continue
+        clean.append({"id": int(x.get("id", k + 1)), "t": tt if mode == "random" else None,
+                      "type": "양하" if oc else "적하", "o": o, "d": d})
+    if len(clean) > 2000: errs.append("작업은 최대 2,000개까지 가능합니다.")
+    if errs: return json.dumps({"errors": errs[:8]}, ensure_ascii=False)
+    step_s = CELL / speed
+    T = int(round(minutes * 60 / step_s))
+    dwell = max(1, int(math.ceil(handling / step_s - 1e-9))) if handling > 0 else 1
+    restart = 0
+    if accel > 0:
+        loss = speed / accel                      # 가속 v/2a + 감속 v/2a 손실
+        restart = int(round(loss / step_s))
+    turning = Turning(L, delta, track)
+    P = {"step_s": step_s, "T": T, "dwell": dwell, "safety": safety, "n_agv": n_agv, "rule": rule, "w": w, "router": router,
+         "cycle_steps": max(1, int(round(cycle_s / step_s))), "lookahead": look, "restart": restart, "task_mode": mode, "jit": jit, "jit_slack": int(round(jit_slack_s / step_s))}
+    strategies = cfg.get("strategies") or ["none", "wait", "reschedule"]
+    out = {"map": map_json(), "params": {
+        "n_agv": n_agv, "speed": speed, "step_s": round(step_s, 4), "T": T, "minutes": minutes, "dwell": dwell,
+        "handling_s": handling, "safety": safety, "safety_mode": saf, "gap_need_m": gap_need, "rule": rule, "w": w,
+        "crane_cycle_s": cycle_s, "lookahead": look, "lookahead_mode": "auto" if look_raw == "auto" else "fixed", "jit": jit, "jit_slack_s": jit_slack_s, "rate": rate, "accel": accel, "restart_steps": restart, "restart_s": round(restart * step_s, 1),
+        "n_cranes": n_cr, "tp_slots": tp_slots, "one_way": one_way, "task_mode": mode, "n_park": len(M.park),
+        "turn": {"L": L, "delta": delta, "track": track, "R": round(turning.R, 2), "R_out": round(turning.R_out, 2),
+                 "R_in": round(turning.R_in, 2), "extra_nodes": 0}},
+        "tasks": clean, "results": {}, "warnings": []}
+    for s in strategies:
+        t1 = time.time()
+        r = simulate(s, P, clean, turning)
+        r["metrics"]["calc_ms"] = int((time.time() - t1) * 1000)
+        out["results"][s] = r
+        if r["metrics"]["capped"]:
+            out["warnings"].append(f"{s}: 운영 시간 뒤 6시간이 지나도 끝나지 않아 멈췄습니다 (미완료 {r['metrics']['unfinished']}개).")
+    out["params"]["turn"]["extra_nodes"] = max((len(v) for v in turning.cache.values()), default=0)
+    out["calc_ms"] = int((time.time() - t_start) * 1000)
+    return json.dumps(out, ensure_ascii=False, separators=(",", ":"))
+
+</script>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const MODES = ["none", "wait", "reschedule"];
+  const MODE = { none: "통제 없음", wait: "대기", reschedule: "재스케줄링" };
+  const MODE_C = { none: "#8a929b", wait: "#d08f0c", reschedule: "#2563c9" };
+  const AGV_C = ["#2563c9", "#2e9e5b", "#e08a12", "#8b4fc9", "#d64a8a", "#138c9e", "#7a8b1d", "#b8562a", "#4b5bd6", "#c23b3b", "#3f8f7a", "#9a6b1f"];
+  const CONT_C = ["#c65a3a", "#3d7fb0", "#d9a13b", "#7d8a96", "#5c9a5a"];
+  const CODE_C = { p: "#dfe2e5", e: "#8fa3b8", l: "#2b3a4a", h: "#7d5bc4", w: "#e0a21b", q: "#4aa3a0", " ": "#dfe2e5" };
+  const STATUS = { p: "대기 장소", e: "빈 차 주행", l: "적재 주행", h: "인계 작업", w: "레인 혼잡 대기", q: "크레인 준비 대기", " ": "-" };
+  const DEFAULTS = { "n-agv": 60, speed: 4, rule: "nearest", w: 0.75, safety: "auto", wheelbase: 10, steer: 30, track: 2.6, handling: 20, rate: 150, ratio: 50, minutes: 60, seed: 1,
+    cycle: 90, look: "auto", jit: "1", slack: 60, accel: 1, "one-way": "1", cranes: "12", tpslots: "4", taskmode: "crane" };
+  const S = { py: null, fn: {}, map: null, data: null, prep: {}, mode: "wait", t: 0, playing: false, mult: 30,
+    tasks: [], edited: false, stale: false, sel: null, selNode: null, follow: false, log: "wait", page: 0, busy: false, lastUi: 0 };
+
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const hms = (s) => { s = Math.max(0, Math.round(s)); return `${pad2(Math.floor(s / 3600))}:${pad2(Math.floor(s / 60) % 60)}:${pad2(s % 60)}`; };
+  const ms = (s) => { s = Math.max(0, Math.round(s)); return `${Math.floor(s / 60)}:${pad2(s % 60)}`; };
+  const fmt = (v, d = 1) => (v == null || Number.isNaN(v) ? "-" : Number(v).toLocaleString("ko-KR", { maximumFractionDigits: d, minimumFractionDigits: 0 }));
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const agvColor = (id) => AGV_C[(id - 1) % AGV_C.length];
+  const sleep = (ms_) => new Promise((r) => setTimeout(r, ms_));
+
+  /* ================= 엔진 ================= */
+  async function init() {
+    bindUI();
+    readInputs();
+    try {
+      if (typeof loadPyodide !== "function") throw new Error("pyodide.js 로드 실패");
+      const py = await loadPyodide();
+      await py.runPython($("py-src").textContent);
+      S.py = py;
+      S.fn.run = py.globals.get("run_simulation");
+      S.fn.gen = py.globals.get("generate_tasks_json");
+      S.fn.map = py.globals.get("map_json_str");
+      S.map = prepMap(JSON.parse(String(await S.fn.map(JSON.stringify(cfgBase())))));
+      $("engine").dataset.state = "ready"; $("engine-text").textContent = "엔진 준비됨";
+      setBusyButtons(false);
+      fitView(); buildMinimap(); buildNodeSelect();
+      await regenTasks();
+      await runAll();
+    } catch (e) {
+      console.error(e);
+      $("engine").dataset.state = "error"; $("engine-text").textContent = "엔진 오류";
+      $("ov-title").textContent = "시뮬레이션 엔진을 불러오지 못했습니다";
+      $("ov-msg").textContent = "인터넷에 연결된 상태에서 페이지를 새로고침해 주세요. (" + (e && e.message ? e.message : e) + ")";
+      $("spin").hidden = true;
+    }
+  }
+
+  function cfgBase() {
+    const v = (id) => $(id).value;
+    return {
+      n_agv: +v("n-agv-num"), speed: +v("speed-num"), rule: v("rule"), w: +v("w-num"), safety: v("safety") === "auto" ? "auto" : +v("safety"),
+      wheelbase: +v("wheelbase"), steer: +v("steer"), track: +v("track"), handling_s: +v("handling"),
+      rate: +v("rate"), unload_ratio: +v("ratio"), minutes: +v("minutes"), seed: +v("seed"),
+      crane_cycle_s: +v("cycle"), lookahead: v("look") === "auto" ? "auto" : +v("look"), jit: v("jit") === "1", jit_slack_s: +v("slack"), accel: +v("accel"),
+      one_way: v("one-way") === "1", n_cranes: +v("cranes"), tp_slots: +v("tpslots"), task_mode: v("taskmode"),
+    };
+  }
+
+  async function regenTasks() {
+    if (!S.fn.gen) return;
+    const c = cfgBase();
+    S.tasks = JSON.parse(String(await S.fn.gen(JSON.stringify({ rate: c.rate, unload_ratio: c.unload_ratio, minutes: c.minutes, seed: c.seed,
+      task_mode: c.task_mode, n_cranes: c.n_cranes, crane_cycle_s: c.crane_cycle_s }))));
+    if (S.fn.map) { S.map = prepMap(JSON.parse(String(await S.fn.map(JSON.stringify(c))))); staticKey = ""; buildMinimap(); buildNodeSelect(); requestDraw(); }
+    S.edited = false; S.page = 0;
+    renderTasks(); markStale();
+  }
+
+  async function runAll() {
+    if (!S.fn.run || S.busy) return;
+    S.busy = true; pause();
+    setBusyButtons(true);
+    const ov = $("overlay"); ov.hidden = false; $("spin").hidden = false;
+    const cfg = { ...cfgBase(), tasks: S.tasks.map((t) => ({ id: t.id, t: t.t, o: t.o, d: t.d })) };
+    let merged = null; const t0 = performance.now(); const warns = [];
+    try {
+      for (let i = 0; i < MODES.length; i++) {
+        const m = MODES[i];
+        $("ov-title").textContent = `계산 중 (${i + 1}/3) · ${MODE[m]}`;
+        $("ov-msg").textContent = `AGV ${cfg.n_agv}대 · 작업 ${S.tasks.length}개 · 크레인 ${cfg.n_cranes}기. 설정에 따라 몇 초~수십 초 걸립니다.`;
+        await sleep(30);
+        const res = JSON.parse(String(await S.fn.run(JSON.stringify({ ...cfg, strategies: [m] }))));
+        if (res.errors) { showErrors(res.errors); if (!S.data) { $("ov-title").textContent = "입력값을 확인하세요"; $("ov-msg").textContent = res.errors[0]; $("spin").hidden = true; } else ov.hidden = true; return; }
+        (res.warnings || []).forEach((w) => { if (!warns.includes(w)) warns.push(w); });
+        if (!merged) merged = res; else merged.results[m] = res.results[m];
+      }
+      showErrors(warns.length ? warns : null);
+      merged.wall_ms = Math.round(performance.now() - t0);
+      S.data = merged; S.prep = {};
+      S.map = prepMap(merged.map); staticKey = ""; buildMinimap(); buildNodeSelect();
+      for (const m of MODES) S.prep[m] = prepMode(m);
+      S.stale = false; $("stale").hidden = true;
+      ov.hidden = true;
+      const T = Math.max(...MODES.map((m) => merged.results[m].T));
+      merged.params.T = T;   // 재생 길이 = 가장 늦게 끝난 방식의 종료 시각
+      $("time").max = T; $("clock-max").textContent = hms(T * merged.params.step_s);
+      $("btn-play").disabled = false;
+      setT(0); renderResults(); play(true);
+    } catch (e) {
+      console.error(e);
+      showErrors(["계산 중 오류가 났습니다: " + (e && e.message ? e.message.split("\n").slice(-2).join(" ") : e)]);
+      if (S.data) ov.hidden = true; else { $("ov-title").textContent = "계산 중 오류가 났습니다"; $("spin").hidden = true; }
+    } finally {
+      S.busy = false; setBusyButtons(false);
+    }
+  }
+
+  function setBusyButtons(on) {
+    ["btn-run", "btn-run-tasks"].forEach((id) => { $(id).disabled = on; });
+  }
+
+  function showErrors(list) {
+    const el = $("errors");
+    if (!list || !list.length) { el.hidden = true; el.innerHTML = ""; return; }
+    el.hidden = false; el.innerHTML = list.map(esc).join("<br>");
+  }
+
+  /* ================= 데이터 준비 ================= */
+  function prepMap(m) {
+    m.byLabel = {}; m.nodes.forEach((n, i) => { m.byLabel[n.l] = i; });
+    m.bayLabels = m.cranes.map((c) => c.l).concat(m.blocks.map((b) => b.l));
+    return m;
+  }
+
+  function prepMode(mode) {
+    const R = S.data.results[mode], nodes = S.map.nodes, P = S.data.params;
+    const Rt = P.turn.R;
+    const out = { agv: [], conflicts: R.conflict_list || [], tasks: R.tasks };
+    const tasksById = {}; S.data.tasks.forEach((t) => { tasksById[t.id] = t; });
+    out.tasksById = tasksById;
+    const jobsBy = {};
+    R.tasks.forEach((t) => { if (t.agv != null) (jobsBy[t.agv] = jobsBy[t.agv] || []).push(t); });
+    R.pos.forEach((pos, i) => {
+      const runs = []; let s = 0;
+      for (let t = 1; t <= pos.length; t++) if (t === pos.length || pos[t] !== pos[s]) { runs.push({ n: pos[s], ts: s, te: t - 1 }); s = t; }
+      let phi = Math.PI / 2;   // 대기 칸에 세로로 서 있음
+      for (let k = 0; k < runs.length; k++) {
+        const r = runs[k], N = nodes[r.n];
+        const p = k > 0 ? nodes[runs[k - 1].n] : null, q = k + 1 < runs.length ? nodes[runs[k + 1].n] : null;
+        r.E = [N.x, N.y]; r.X = [N.x, N.y];
+        let din = null, dout = null, lin = 0, lout = 0;
+        // 대기 칸 출입은 옆으로 미끄러지는 크랩 주행: 차체 방향을 바꾸지 않음
+        if (p) { lin = Math.hypot(N.x - p.x, N.y - p.y); din = [(N.x - p.x) / lin, (N.y - p.y) / lin]; }
+        if (q) { lout = Math.hypot(q.x - N.x, q.y - N.y); dout = [(q.x - N.x) / lout, (q.y - N.y) / lout]; }
+        // 칸 출입은 세로로 곧게 들어가고 나오므로 방향도 세로로 봄
+        const isSlot = (n) => n && (n.k === "park" || n.k === "tp");
+        if (din && (isSlot(N) || isSlot(p))) din = [0, Math.sign(N.y - p.y) || 1];
+        if (dout && (isSlot(N) || isSlot(q))) dout = [0, Math.sign(q.y - N.y) || 1];
+        if (din) phi = closest(Math.atan2(din[1], din[0]), phi);
+        r.angIn = phi;
+        const cr = din && dout ? din[0] * dout[1] - din[1] * dout[0] : 0;
+        if (din && dout && Math.abs(cr) > 0.5 && r.te > r.ts) {
+          const Rd = Math.min(Rt, 9.5, 0.45 * Math.min(lin, lout));
+          r.turn = true; r.ctrl = [N.x, N.y];
+          r.E = [N.x - Rd * din[0], N.y - Rd * din[1]]; r.X = [N.x + Rd * dout[0], N.y + Rd * dout[1]];
+          r.a0 = Math.atan2(din[1], din[0]); r.a1 = Math.atan2(dout[1], dout[0]);
+          if (Math.abs(cr) > 0.98) {
+            r.C = [N.x - Rt * din[0] + Rt * dout[0], N.y - Rt * din[1] + Rt * dout[1]];
+            r.thA = Math.atan2(-Rt * dout[1], -Rt * dout[0]);
+            r.thB = Math.atan2(Rt * din[1], Rt * din[0]);
+          }
+          phi = r.angIn + norm(r.a1 - r.a0);
+        }
+        r.angOut = phi;
+      }
+      const jobs = (jobsBy[i + 1] || []).slice().sort((a, b) => a.assign - b.assign);
+      out.agv.push({ id: i + 1, runs, jobs, code: R.codes[i], pos });
+    });
+    return out;
+  }
+  function norm(a) { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; }
+  function closest(theta, ref) {
+    const a = ref + norm(theta - ref), b = ref + norm(theta + Math.PI - ref);
+    return Math.abs(a - ref) <= Math.abs(b - ref) + 1e-9 ? a : b;
+  }
+
+  function findRun(runs, tau) {
+    let lo = 0, hi = runs.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (runs[mid].ts <= tau) lo = mid; else hi = mid - 1; }
+    return lo;
+  }
+
+  function pose(a, tau) {
+    const runs = a.runs, k = findRun(runs, tau), r = runs[k];
+    if (tau <= r.te) {
+      if (r.turn && tau > r.te - 1) {
+        const f = tau - (r.te - 1), g = 1 - f;
+        const x = g * g * r.E[0] + 2 * g * f * r.ctrl[0] + f * f * r.X[0];
+        const y = g * g * r.E[1] + 2 * g * f * r.ctrl[1] + f * f * r.X[1];
+        const da = norm(r.a1 - r.a0);
+        const ang = r.angIn + da * f;
+        return { x, y, ang, run: r, turning: true, moving: true, f };
+      }
+      return { x: r.E[0], y: r.E[1], ang: r.angIn, run: r, turning: false, moving: false };
+    }
+    const nx = runs[k + 1];
+    if (!nx) return { x: r.X[0], y: r.X[1], ang: r.angOut, run: r, moving: false };
+    const f = tau - r.te;
+    // 대기 칸·인계 칸 출입: 레인을 따라 칸 앞까지 옆으로 간 뒤 곧게 들어가고 나옴 (비스듬히 가로지르지 않게)
+    const ka = S.map.nodes[r.n].k, kb = S.map.nodes[nx.n].k;
+    const slotK = (k) => k === "park" || k === "tp";
+    if (slotK(ka) !== slotK(kb)) {
+      const inn = slotK(kb), sx = inn ? nx.E[0] : r.X[0];
+      const lane = inn ? r.X : nx.E, slot = inn ? nx.E : r.X;
+      const corner = [sx, lane[1]];
+      const a1 = Math.abs(corner[0] - lane[0]), a2 = Math.abs(slot[1] - corner[1]), tot = a1 + a2 || 1;
+      const g = inn ? f : 1 - f, cut = a1 / tot;     // g: 레인 쪽(0) → 칸 쪽(1)
+      let x, y;
+      if (g <= cut) { const h = cut ? g / cut : 1; x = lane[0] + (corner[0] - lane[0]) * h; y = lane[1]; }
+      else { const h = (g - cut) / (1 - cut || 1); x = corner[0]; y = corner[1] + (slot[1] - corner[1]) * h; }
+      const ang = inn ? nx.angIn : r.angOut;
+      return { x, y, ang, run: r, moving: true, turning: false };
+    }
+    return { x: r.X[0] + (nx.E[0] - r.X[0]) * f, y: r.X[1] + (nx.E[1] - r.X[1]) * f, ang: nx.angIn, run: r, moving: true, turning: false };
+  }
+
+  function codeAt(a, tau) { const i = Math.min(a.code.length - 1, Math.max(0, Math.floor(tau))); return a.code[i]; }
+  function jobAt(a, tau) {
+    for (const j of a.jobs) if (tau >= j.assign && tau < j.drop_e) return j;
+    return null;
+  }
+  function loadedAt(a, tau) {
+    const dw = S.data.params.dwell / 2;
+    for (const j of a.jobs) if (tau >= j.pick_s + dw && tau < j.drop_s + dw) return j;
+    return null;
+  }
+
+  /* ================= 지도 보기 ================= */
+  const cv = $("map"), mm = $("minimap");
+  const WORLD = { x0: -35, x1: 1085, y0: -158, y1: 170 };
+  const V = { x: 0, y: 0, ppm: 1, w: 800, h: 540, dpr: 1, minPpm: 0.5, maxPpm: 14 };
+  let staticLayer = null, staticKey = "";
+
+  function resize() {
+    const wrapW = $("wrap").clientWidth;
+    if (wrapW) cv.style.height = Math.round(Math.min(560, Math.max(340, wrapW * (WORLD.y1 - WORLD.y0) / (WORLD.x1 - WORLD.x0) + 20))) + "px";
+    const r = cv.getBoundingClientRect();
+    V.dpr = window.devicePixelRatio || 1; V.w = Math.max(200, r.width); V.h = Math.max(200, r.height);
+    cv.width = Math.round(V.w * V.dpr); cv.height = Math.round(V.h * V.dpr);
+    const fitPpm = Math.min(V.w / (WORLD.x1 - WORLD.x0), V.h / (WORLD.y1 - WORLD.y0));
+    V.minPpm = fitPpm * 0.9;
+    staticKey = "";
+  }
+  function fitView() {
+    resize();
+    V.ppm = Math.min(V.w / (WORLD.x1 - WORLD.x0), V.h / (WORLD.y1 - WORLD.y0));
+    V.x = (WORLD.x0 + WORLD.x1) / 2 - V.w / 2 / V.ppm; V.y = (WORLD.y0 + WORLD.y1) / 2 - V.h / 2 / V.ppm;
+    staticKey = ""; requestDraw();
+  }
+  function zoomAt(f, sx, sy) {
+    const np = Math.min(V.maxPpm, Math.max(V.minPpm, V.ppm * f));
+    const wx = V.x + sx / V.ppm, wy = V.y + sy / V.ppm;
+    V.ppm = np; V.x = wx - sx / np; V.y = wy - sy / np; clampView(); staticKey = ""; requestDraw();
+  }
+  function clampView() {
+    const vw = V.w / V.ppm, vh = V.h / V.ppm;
+    const cx = Math.min(Math.max(V.x + vw / 2, WORLD.x0), WORLD.x1), cy = Math.min(Math.max(V.y + vh / 2, WORLD.y0), WORLD.y1);
+    V.x = cx - vw / 2; V.y = cy - vh / 2;
+  }
+  function centerOn(wx, wy) { V.x = wx - V.w / 2 / V.ppm; V.y = wy - V.h / 2 / V.ppm; clampView(); staticKey = ""; requestDraw(); }
+  const SX = (x) => (x - V.x) * V.ppm, SY = (y) => (y - V.y) * V.ppm;
+
+  /* ---------- 고정 배경 (바다·안벽·차선·크레인·블록·대기 장소) ---------- */
+  function drawStatic() {
+    const key = [V.x, V.y, V.ppm, V.w, V.h, V.dpr, S.selNode].join(",");
+    if (key === staticKey && staticLayer) return;
+    staticKey = key;
+    if (!staticLayer) staticLayer = document.createElement("canvas");
+    staticLayer.width = cv.width; staticLayer.height = cv.height;
+    const c = staticLayer.getContext("2d");
+    c.setTransform(V.dpr, 0, 0, V.dpr, 0, 0);
+    paintWorld(c, V.ppm, SX, SY, V.w, V.h, true);
+  }
+
+  function paintWorld(c, ppm, X, Y, W, H, detail) {
+    const m = S.map; if (!m) return;
+    const s = ppm, L = m.lanes, ex = m.cols * m.cell;
+    c.fillStyle = "#a7adb4"; c.fillRect(0, 0, W, H);
+    // 바다·선박
+    c.fillStyle = "#6f8193"; c.fillRect(0, 0, W, Y(-40));
+    m.berths.forEach(([a, b, name], bi) => {
+      c.fillStyle = "#56636f"; rr(c, X(a), Y(-140), (b - a) * s, 78 * s, 10 * s); c.fill();
+      if (detail && s > 0.35) {
+        const n = Math.floor((b - a - 24) / 6.5);
+        for (let k = 0; k < n; k++) for (let row = 0; row < 5; row++) {
+          c.fillStyle = CONT_C[(k * 3 + row * 7 + bi) % CONT_C.length];
+          c.fillRect(X(a + 12 + k * 6.5), Y(-132 + row * 12), 6.0 * s, 11 * s);
+        }
+      }
+      if (detail) label(c, name, X((a + b) / 2), Y(-148), "#e9edf1", 12, "center", 700);
+    });
+    // 안벽·주행 구역 바닥
+    c.fillStyle = "#4d545c"; c.fillRect(X(-30), Y(-40), (QUAY_END + 45) * s, (m.tp_top + 26) * s);
+    c.strokeStyle = "#f2f2f2"; c.lineWidth = Math.max(1, 1.2 * s); c.beginPath(); c.moveTo(X(-30), Y(-40)); c.lineTo(X(QUAY_END + 15), Y(-40)); c.stroke();
+    // 장치장
+    c.fillStyle = "#8f969e"; c.fillRect(X(-30), Y(m.tp_top + m.slot_l + 2), (QUAY_END + 45) * s, 200 * s);
+    m.blocks.forEach((b, k) => {
+      const y0 = m.tp_top + m.slot_l + 4;
+      c.fillStyle = k % 2 ? "#b6bcc3" : "#a9b0b8"; c.fillRect(X(b.x - 12.2), Y(y0), 24.4 * s, 140 * s);
+      if (detail && s > 1.2) {
+        c.strokeStyle = "rgb(0 0 0 / .12)"; c.lineWidth = 1;
+        for (let yy = y0 + 6; yy < y0 + 140; yy += 6.1) { c.beginPath(); c.moveTo(X(b.x - 12.2), Y(yy)); c.lineTo(X(b.x + 12.2), Y(yy)); c.stroke(); }
+      }
+      c.strokeStyle = "#e8781e"; c.lineWidth = Math.max(1, 1.4 * s); c.strokeRect(X(b.x - 13.5), Y(y0 + 6), 27 * s, 9 * s);
+      if (detail && s > 0.9) label(c, b.l, X(b.x), Y(y0 + 24), "#1b1f24", 10, "center", 700);
+    });
+    // 대기 장소 띠
+    c.fillStyle = "#5b545e"; c.fillRect(X(-4), Y(m.band[0]), (ex + 8) * s, (m.band[1] - m.band[0]) * s);
+    // 레인
+    const lw = Math.max(1.2, 3.8 * s);
+    L.forEach((ln) => {
+      if (ln.kind === "band") return;
+      c.strokeStyle = ln.kind === "work" ? "#ddd8ec" : "#dfe3e7"; c.lineWidth = lw;
+      c.beginPath(); c.moveTo(X(0), Y(ln.y)); c.lineTo(X(ex), Y(ln.y)); c.stroke();
+    });
+    // 통로: 대기 장소 띠를 세로로 건너가는 길(20m마다), 작업레인 양 끝 연결, 주행레인 사이 교차
+    c.strokeStyle = "#cfd3d8"; c.lineWidth = Math.max(1, 3.6 * s);
+    const w6 = L[5].y, t1 = L[7].y, t4 = L[10].y, w1 = L[0].y;
+    c.beginPath();
+    for (let k = 0; k <= m.cols; k++) { c.moveTo(X(k * m.cell), Y(w6)); c.lineTo(X(k * m.cell), Y(t1)); }
+    c.moveTo(X(0), Y(w1)); c.lineTo(X(0), Y(w6)); c.moveTo(X(ex), Y(w1)); c.lineTo(X(ex), Y(w6));
+    c.stroke();
+    if (s > 1.2) {
+      c.strokeStyle = "rgb(223 227 231 / .55)"; c.lineWidth = Math.max(1, 3 * s); c.beginPath();
+      for (let k = 0; k <= m.cols; k++) { c.moveTo(X(k * m.cell), Y(t1)); c.lineTo(X(k * m.cell), Y(t4)); }
+      c.stroke();
+    }
+    // 방향 화살표
+    if (detail && s > 0.55) {
+      L.forEach((ln) => {
+        if (!ln.dir) return;
+        c.fillStyle = ln.kind === "work" ? "#8a7fb5" : "#c0453b";
+        const hs = Math.max(2.2, 1.6 * s);
+        for (let x = 30; x < ex; x += 80) {
+          const px = X(x), py = Y(ln.y);
+          c.beginPath(); c.moveTo(px + ln.dir * hs * 1.6, py); c.lineTo(px - ln.dir * hs, py - hs); c.lineTo(px - ln.dir * hs, py + hs); c.closePath(); c.fill();
+        }
+      });
+    }
+    // 대기 칸
+    c.strokeStyle = "#f4f4f4"; c.lineWidth = Math.max(0.6, 0.3 * s);
+    for (const i of m.park) { const n = m.nodes[i]; c.strokeRect(X(n.x - m.slot_w / 2), Y(m.band[0] + 0.2), m.slot_w * s, (m.band[1] - m.band[0] - 0.4) * s); }
+    // 블록 끝 인계 칸
+    for (const b of m.blocks) for (const i of b.slots) {
+      const n = m.nodes[i];
+      c.fillStyle = "#eef0f2"; c.strokeStyle = "#e8781e"; c.lineWidth = Math.max(0.8, 0.5 * s);
+      c.fillRect(X(n.x - m.slot_w / 2), Y(m.tp_top), m.slot_w * s, m.slot_l * s); c.strokeRect(X(n.x - m.slot_w / 2), Y(m.tp_top), m.slot_w * s, m.slot_l * s);
+    }
+    // 안벽 크레인 (다리가 작업레인 6개를 덮음, 붐은 바다 쪽)
+    m.cranes.forEach((q) => {
+      c.strokeStyle = "#2e63d6"; c.lineWidth = Math.max(1.2, 1.8 * s);
+      c.strokeRect(X(q.x - 13), Y(-48), 26 * s, (w6 + 52) * s);
+      c.fillStyle = "rgb(46 99 214 / .5)"; c.fillRect(X(q.x - 3.5), Y(-150), 7 * s, 102 * s);
+      if (detail) label(c, q.l, X(q.x), Y(-54), "#ffffff", 11, "center", 700);
+    });
+    if (detail) {
+      label(c, "안벽 1,050m", X(-26), Y(-34), "#e6e9ec", 11, "left", 700);
+      if (s > 1.3) {
+        label(c, m.one_way ? "작업레인 6개 · 모두 ←" : "작업레인 6개 · 양방향(비교용)", X(4), Y(w1 - 3.5), "#ffffff", 10, "left", 700);
+        label(c, "AGV 대기 장소", X(4), Y((m.band[0] + m.band[1]) / 2), "#ffffff", 10, "left", 700);
+        label(c, m.one_way ? "주행레인 4개 · → ← → ←" : "주행레인 4개 · 양방향(비교용)", X(4), Y(t4 + 3.2), "#ffffff", 10, "left", 700);
+      }
+    }
+    if (S.selNode != null && m.nodes[S.selNode]) {
+      const n = m.nodes[S.selNode];
+      c.strokeStyle = "#d62d2d"; c.lineWidth = 2; c.beginPath(); c.arc(X(n.x), Y(n.y), Math.max(6, 4 * s), 0, Math.PI * 2); c.stroke();
+    }
+  }
+  const QUAY_END = 1050;
+  function rr(c, x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function label(c, t, x, y, color, size, align, weight) {
+    c.font = `${weight || 500} ${size}px "Noto Sans KR", sans-serif`; c.textAlign = align || "left"; c.textBaseline = "middle";
+    c.fillStyle = color; c.fillText(t, x, y);
+  }
+
+  /* ---------- AGV 그리기 ---------- */
+  function drawAgv(c, a, p, tau, ppm, X, Y, opts) {
+    const m = S.map, s = ppm, L = m.agv_len, Wd = m.agv_wid;
+    const code = codeAt(a, tau);
+    const job = loadedAt(a, tau);
+    c.save(); c.translate(X(p.x), Y(p.y)); c.rotate(p.ang);
+    const lp = Math.max(L * s, 7), wp = Math.max(Wd * s, 2.6);
+    c.fillStyle = agvColor(a.id); c.fillRect(-lp / 2, -wp / 2, lp, wp);
+    c.fillStyle = "#ffffff"; c.fillRect(lp / 2 - Math.max(1.2 * s, 1.2), -wp / 2, Math.max(1.2 * s, 1.2), wp);
+    if (job) {
+      const cl = Math.min(lp - 2, 12.19 * s), cw = Math.min(wp, Math.max(2.44 * s, 1.8));
+      c.fillStyle = CONT_C[job.id % CONT_C.length]; c.fillRect(-cl / 2 - 0.4 * s, -cw / 2, cl, cw);
+      if (s > 2) { c.strokeStyle = "rgb(0 0 0 / .35)"; c.lineWidth = 1; c.strokeRect(-cl / 2 - 0.4 * s, -cw / 2, cl, cw); }
+    }
+    if ((code === "w" || code === "q") && opts.mode !== "none") { c.strokeStyle = code === "q" ? "#2f9e9a" : "#ffb400"; c.lineWidth = Math.max(1.5, 0.8 * s); c.strokeRect(-lp / 2 - 1, -wp / 2 - 1, lp + 2, wp + 2); }
+    if (S.sel === a.id) { c.strokeStyle = "#ffffff"; c.lineWidth = 2; c.strokeRect(-lp / 2 - 3, -wp / 2 - 3, lp + 6, wp + 6); c.strokeStyle = "#1b1f24"; c.lineWidth = 1; c.strokeRect(-lp / 2 - 4.5, -wp / 2 - 4.5, lp + 9, wp + 9); }
+    c.restore();
+    if (opts.labels && (s >= 2.2 || S.sel === a.id)) {
+      const t = String(a.id), x = X(p.x), y = Y(p.y) - Math.max(10, (m.agv_len / 2) * s * Math.abs(Math.sin(p.ang)) + (m.agv_wid / 2) * s * Math.abs(Math.cos(p.ang)) + 9);
+      c.font = `700 11px "Roboto Mono", monospace`; const tw = c.measureText(t).width;
+      c.fillStyle = "rgb(255 255 255 / .9)"; c.fillRect(x - tw / 2 - 3, y - 7, tw + 6, 14);
+      c.fillStyle = "#1b1f24"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(t, x, y);
+    }
+  }
+
+  let drawPending = false;
+  function requestDraw() { if (!drawPending) { drawPending = true; requestAnimationFrame(() => { drawPending = false; draw(); }); } }
+
+  function draw() {
+    if (!S.map) return;
+    const pr = S.data && S.prep[S.mode];
+    if (S.follow && S.sel && pr) { const a = pr.agv[S.sel - 1]; if (a) { const p = pose(a, S.t); V.x = p.x - V.w / 2 / V.ppm; V.y = p.y - V.h / 2 / V.ppm; } }
+    if (!cv.width || !cv.height || cv.closest(".tab").hidden) return;
+    drawStatic();
+    if (!staticLayer.width || !staticLayer.height) return;
+    const c = cv.getContext("2d");
+    c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, cv.width, cv.height); c.drawImage(staticLayer, 0, 0);
+    c.setTransform(V.dpr, 0, 0, V.dpr, 0, 0);
+    const poses = [];
+    if (pr) {
+      const P = S.data.params;
+      // 회전 중 외측 회전 반경 표시
+      for (const a of pr.agv) {
+        const p = pose(a, S.t); poses.push(p);
+        if (p.turning && p.run.C && V.ppm > 0.8) {
+          c.strokeStyle = "rgb(255 214 90 / .95)"; c.lineWidth = 1.6; c.setLineDash([5, 4]);
+          const r = p.run, ccw = norm(r.thB - r.thA) < 0;
+          c.beginPath(); c.arc(SX(r.C[0]), SY(r.C[1]), P.turn.R_out * V.ppm, r.thA, r.thB, ccw); c.stroke(); c.setLineDash([]);
+        }
+      }
+      // 통제 없음: 충돌 위치
+      if (S.mode === "none") {
+        for (const cf of pr.conflicts) {
+          if (S.t < cf[0] - 0.6 || S.t > cf[0] + 1.6) continue;
+          let x, y;
+          const ni = S.map.byLabel[cf[3]];
+          if (ni != null) { x = S.map.nodes[ni].x; y = S.map.nodes[ni].y; }
+          else { const p1 = poses[cf[1] - 1], p2 = poses[cf[2] - 1]; x = (p1.x + p2.x) / 2; y = (p1.y + p2.y) / 2; }
+          const k = 1 - Math.abs(S.t - cf[0]) / 1.6;
+          c.fillStyle = `rgb(214 45 45 / ${0.25 + 0.35 * k})`; c.strokeStyle = "#d62d2d"; c.lineWidth = 2;
+          c.beginPath(); c.arc(SX(x), SY(y), Math.max(9, 15 * V.ppm), 0, Math.PI * 2); c.fill(); c.stroke();
+        }
+      }
+      pr.agv.forEach((a, i) => { if (S.sel !== a.id) drawAgv(c, a, poses[i], S.t, V.ppm, SX, SY, { labels: true, mode: S.mode }); });
+      if (S.sel) { const a = pr.agv[S.sel - 1]; if (a) drawAgv(c, a, poses[S.sel - 1], S.t, V.ppm, SX, SY, { labels: true, mode: S.mode }); }
+    }
+    S.poses = poses;
+    // 축척 막대
+    const nice = [5, 10, 20, 50, 100, 200, 500];
+    let L = 100; for (const n of nice) { if (n * V.ppm >= 70) { L = n; break; } }
+    if (100 * V.ppm >= 50 && 100 * V.ppm <= 260) L = 100;
+    $("scale-bar").style.width = Math.round(L * V.ppm) + "px"; $("scale-txt").textContent = L + " m";
+    drawMinimap(poses);
+  }
+
+  /* ---------- 미니맵 ---------- */
+  let miniBase = null; const MV = { ppm: 1, x: 0, y: 0, w: 240, h: 92, dpr: 1 };
+  function buildMinimap() {
+    const r = mm.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    MV.dpr = window.devicePixelRatio || 1; MV.w = r.width; MV.h = r.height;
+    mm.width = Math.round(MV.w * MV.dpr); mm.height = Math.round(MV.h * MV.dpr);
+    MV.ppm = Math.min(MV.w / (WORLD.x1 - WORLD.x0), MV.h / (WORLD.y1 - WORLD.y0));
+    MV.x = (WORLD.x0 + WORLD.x1) / 2 - MV.w / 2 / MV.ppm; MV.y = (WORLD.y0 + WORLD.y1) / 2 - MV.h / 2 / MV.ppm;
+    miniBase = document.createElement("canvas"); miniBase.width = mm.width; miniBase.height = mm.height;
+    const c = miniBase.getContext("2d"); c.setTransform(MV.dpr, 0, 0, MV.dpr, 0, 0);
+    paintWorld(c, MV.ppm, (x) => (x - MV.x) * MV.ppm, (y) => (y - MV.y) * MV.ppm, MV.w, MV.h, false);
+  }
+  function drawMinimap(poses) {
+    if (!miniBase || !miniBase.width || !miniBase.height || !mm.width) return;
+    const c = mm.getContext("2d");
+    c.setTransform(1, 0, 0, 1, 0, 0); c.drawImage(miniBase, 0, 0); c.setTransform(MV.dpr, 0, 0, MV.dpr, 0, 0);
+    const X = (x) => (x - MV.x) * MV.ppm, Y = (y) => (y - MV.y) * MV.ppm;
+    if (poses) poses.forEach((p, i) => { c.fillStyle = S.sel === i + 1 ? "#ffffff" : "#ffd24a"; c.fillRect(X(p.x) - 1, Y(p.y) - 1, 2.4, 2.4); });
+    c.strokeStyle = "#d62d2d"; c.lineWidth = 1.5;
+    c.strokeRect(X(V.x), Y(V.y), V.w / V.ppm * MV.ppm, V.h / V.ppm * MV.ppm);
+  }
+
+  /* ---------- 지도 조작 ---------- */
+  function bindMap() {
+    const ptrs = new Map(); let drag = null, pinch = null;
+    cv.addEventListener("pointerdown", (e) => {
+      cv.setPointerCapture(e.pointerId); ptrs.set(e.pointerId, [e.offsetX, e.offsetY]);
+      if (ptrs.size === 1) drag = { x: e.offsetX, y: e.offsetY, vx: V.x, vy: V.y, moved: false };
+      else if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), ppm: V.ppm }; drag = null; }
+    });
+    cv.addEventListener("pointermove", (e) => {
+      if (!ptrs.has(e.pointerId)) return;
+      ptrs.set(e.pointerId, [e.offsetX, e.offsetY]);
+      if (pinch && ptrs.size === 2) {
+        const [a, b] = [...ptrs.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+        zoomAt((pinch.ppm * d / pinch.d) / V.ppm, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2); return;
+      }
+      if (!drag) return;
+      const dx = e.offsetX - drag.x, dy = e.offsetY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 4) { drag.moved = true; cv.classList.add("dragging"); if (S.follow) setFollow(false); }
+      if (drag.moved) { V.x = drag.vx - dx / V.ppm; V.y = drag.vy - dy / V.ppm; clampView(); staticKey = ""; requestDraw(); }
+    });
+    const up = (e) => {
+      if (drag && !drag.moved && ptrs.size === 1) pick(e.offsetX, e.offsetY);
+      ptrs.delete(e.pointerId); if (ptrs.size < 2) pinch = null; if (!ptrs.size) drag = null;
+      cv.classList.remove("dragging");
+    };
+    cv.addEventListener("pointerup", up); cv.addEventListener("pointercancel", up);
+    cv.addEventListener("wheel", (e) => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.offsetX, e.offsetY); }, { passive: false });
+    cv.addEventListener("dblclick", (e) => zoomAt(2, e.offsetX, e.offsetY));
+    $("z-in").onclick = () => zoomAt(1.6, V.w / 2, V.h / 2);
+    $("z-out").onclick = () => zoomAt(1 / 1.6, V.w / 2, V.h / 2);
+    $("z-fit").onclick = () => { setFollow(false); fitView(); };
+    $("z-follow").onclick = () => setFollow(!S.follow);
+    mm.addEventListener("click", (e) => { setFollow(false); centerOn(MV.x + e.offsetX / MV.ppm, MV.y + e.offsetY / MV.ppm); });
+    new ResizeObserver(() => { resize(); clampView(); buildMinimap(); requestDraw(); if (!$("gantt").closest(".tab").hidden) drawGantt(); }).observe($("wrap"));
+  }
+  function setFollow(on) {
+    if (on && !S.sel) { S.sel = 1; }
+    S.follow = on; $("z-follow").classList.toggle("on", on); $("z-follow").setAttribute("aria-pressed", String(on));
+    if (on && V.ppm < 2.5) { V.ppm = 3; }
+    staticKey = ""; updateUi(true); requestDraw();
+  }
+  function pick(sx, sy) {
+    const wx = V.x + sx / V.ppm, wy = V.y + sy / V.ppm;
+    const pr = S.data && S.prep[S.mode];
+    if (pr && S.poses) {
+      let best = null, bd = 1e9;
+      S.poses.forEach((p, i) => {
+        const dx = wx - p.x, dy = wy - p.y, ca = Math.cos(-p.ang), sa = Math.sin(-p.ang);
+        const lx = dx * ca - dy * sa, ly = dx * sa + dy * ca;
+        const tol = 4 / V.ppm;
+        if (Math.abs(lx) <= 7.4 + tol && Math.abs(ly) <= 1.5 + tol) { const d = Math.hypot(lx, ly); if (d < bd) { bd = d; best = i + 1; } }
+      });
+      if (best) { selectAgv(best); return; }
+    }
+    let bn = null, bdn = 1e9;
+    S.map.nodes.forEach((n, i) => { const d = Math.hypot(n.x - wx, n.y - wy); if (d < bdn) { bdn = d; bn = i; } });
+    if (bn != null && bdn < Math.max(8, 12 / V.ppm)) selectNode(bn);
+    else { S.sel = null; S.selNode = null; staticKey = ""; updateUi(true); requestDraw(); }
+  }
+  function selectAgv(id) { S.sel = id; updateUi(true); requestDraw(); if (!$("gantt").closest(".tab").hidden) drawGantt(); }
+  function selectNode(n) { S.selNode = n; $("tw-node").value = String(n); staticKey = ""; renderTW(); requestDraw(); }
+
+  /* ================= 재생 ================= */
+  let lastTs = 0;
+  function loop(ts) {
+    if (!S.playing) return;
+    const dt = Math.min(0.1, (ts - lastTs) / 1000); lastTs = ts;
+    const P = S.data.params;
+    let t = S.t + dt * S.mult / P.step_s;
+    if (t >= P.T) { t = P.T; pause(); }
+    setT(t);
+    if (S.playing) requestAnimationFrame(loop);
+  }
+  function play(on) {
+    if (!S.data) return;
+    if (on === undefined) on = !S.playing;
+    if (on && S.t >= S.data.params.T) S.t = 0;
+    S.playing = on; $("btn-play").textContent = on ? "❚❚" : "▶"; $("btn-play").setAttribute("aria-label", on ? "일시정지" : "재생");
+    if (on) { lastTs = performance.now(); requestAnimationFrame(loop); }
+  }
+  function pause() { if (S.playing) play(false); }
+  function setT(t) {
+    S.t = t; $("time").value = t;
+    if (S.data) $("clock").textContent = hms(t * S.data.params.step_s);
+    requestDraw(); updateUi(false);
+  }
+
+  /* ================= 사이드바 실시간 정보 ================= */
+  function updateUi(force) {
+    const now = performance.now();
+    if (!force && now - S.lastUi < 220) return;
+    S.lastUi = now;
+    if (!S.data) return;
+    const pr = S.prep[S.mode], P = S.data.params, tau = S.t;
+    const cnt = { e: 0, l: 0, h: 0, w: 0, p: 0 };
+    pr.agv.forEach((a) => { const c = codeAt(a, tau); cnt[c] = (cnt[c] || 0) + 1; });
+    const queue = pr.tasks.filter((x) => x.t <= tau && (x.pick_s == null || x.pick_s > tau)).length;
+    const doneN = pr.tasks.filter((x) => x.drop_e != null && x.drop_e <= tau).length;
+    $("counts").innerHTML = `<div><b>${cnt.e + cnt.l}</b>주행</div><div><b>${cnt.w}</b>회피 대기</div><div><b>${cnt.h}</b>인계 작업</div><div><b>${cnt.p}</b>대기 장소</div>`;
+    const al = $("alert");
+    const nowConf = S.mode === "none" ? pr.conflicts.filter((c) => c[0] <= tau).length : 0;
+    if (S.mode === "none" && nowConf > 0) {
+      al.dataset.level = "danger";
+      al.innerHTML = `<span class="head">● 충돌 ${fmt(nowConf, 0)}건 발생</span><span class="detail">통제 없이 최단 경로로만 달려서 생긴 충돌입니다 (총 ${fmt(S.data.results.none.metrics.conflicts, 0)}건). 실제 운영은 불가능한 기준값입니다.</span>`;
+    } else if (cnt.w > 0) {
+      al.dataset.level = "wait";
+      al.innerHTML = `<span class="head">● ${cnt.w}대가 충돌을 피하려고 대기 중</span><span class="detail">${MODE[S.mode]} 방식 · 처리 완료 ${doneN}개 · 배정을 기다리는 작업 ${queue}개</span>`;
+    } else {
+      al.dataset.level = "ok";
+      al.innerHTML = `<span class="head">● 정상 운행</span><span class="detail">${MODE[S.mode]} 방식 · 처리 완료 ${doneN}개 · 배정을 기다리는 작업 ${queue}개</span>`;
+    }
+    const v = S.data.results[S.mode].metrics;
+    $("hud").innerHTML = `<span>${MODE[S.mode]}</span><span>처리 <b>${doneN}</b>개</span><span>대기 작업 <b>${queue}</b>개</span><span>회피 대기 <b>${cnt.w}</b>대</span>` + (S.mode === "none" ? `<span style="color:#ff8a8a">충돌 <b>${nowConf}</b>건</span>` : "");
+    // AGV 목록
+    const vl = $("vlist");
+    if (vl.childElementCount !== pr.agv.length) {
+      vl.innerHTML = pr.agv.map((a) => `<li><button type="button" data-agv="${a.id}" aria-pressed="false"><i style="background:${agvColor(a.id)}"></i>${a.id}</button></li>`).join("");
+    }
+    pr.agv.forEach((a, i) => { const b = vl.children[i].firstChild; b.dataset.s = codeAt(a, tau); b.setAttribute("aria-pressed", String(S.sel === a.id)); });
+    // 선택 차량
+    const vi = $("vinfo");
+    if (S.sel && pr.agv[S.sel - 1]) {
+      const a = pr.agv[S.sel - 1], code = codeAt(a, tau), job = jobAt(a, tau), ld = loadedAt(a, tau);
+      const p = pose(a, tau);
+      const p2 = pose(a, Math.min(P.T, tau + 0.05));
+      const moved = tau + 0.05 <= P.T && Math.hypot(p2.x - p.x, p2.y - p.y) > 1e-6;
+      const sp = !moved ? 0 : p.turning ? P.speed / 2 : P.speed;
+      const done = a.jobs.filter((j) => j.drop_e <= tau).length;
+      const t = job ? pr.tasksById[job.id] : null;
+      vi.innerHTML = `<div class="r"><span>AGV</span><span style="color:${agvColor(a.id)};font-weight:700">AGV ${a.id}</span></div>
+        <div class="r"><span>상태</span><span>${STATUS[code]}${p.turning ? " · 회전" : ""}</span></div>
+        <div class="r"><span>속도</span><span>${fmt(sp, 1)} m/s</span></div>
+        <div class="r"><span>현재 작업</span><span>${t ? `#${t.id} ${t.type} ${t.o}→${t.d}` : "없음"}</span></div>
+        <div class="r"><span>컨테이너</span><span>${ld ? "적재 (40ft)" : "비어 있음"}</span></div>
+        <div class="r"><span>완료 작업</span><span>${done} / 총 ${a.jobs.length}개 배정</span></div>`;
+    } else vi.innerHTML = `<span class="hintline">지도에서 AGV를 누르거나 아래 번호를 고르세요.</span>`;
+    if (!$("gantt").closest(".tab").hidden) drawGanttCursor();
+  }
+
+  const LOC = { crane: "크레인 인계 지점(크레인 준비)", work: "작업레인", travel: "주행레인", pass: "대기 장소 통로", park: "대기 칸", tp: "블록 끝 인계 칸", other: "기타" };
+  /* ================= 결과 표 ================= */
+  const METRICS = [
+    { k: "conflicts", name: "충돌 건수", unit: "건", better: "low", desc: "같은 시각 같은 교차로(회전 점유 포함), 마주침, 차선 변경 엇갈림", main: true, pass: true },
+    { k: "makespan_min", name: "메이크스팬", unit: "분", better: "low", desc: "시작 → 마지막 작업 하역 완료 (보조 지표)", main: true },
+    { k: "crane_prod", name: "크레인 생산성", unit: "개/시간·기", better: "high", desc: "크레인별 첫 인계 ~ 마지막 인계 구간에서 시간당 처리 개수 (크레인 평균)", main: true },
+    { k: "crane_wait_in_win", name: "크레인 대기", unit: "초/개", better: "low", desc: "크레인이 준비됐는데 AGV가 오지 않아 기다린 시간 (첫 작업 제외)", main: true },
+    { k: "task_wait_s", name: "평균 작업 대기", unit: "초", better: "low", desc: "작업을 내보낸 뒤 AGV가 출발지에 도착하기까지", main: true },
+    { k: "delay_lane", name: "운송 지연률 (레인 혼잡)", unit: "%", better: "low", desc: "(실제 − 크레인 준비 대기 − 최단 시간) ÷ 최단 시간. 충돌 회피의 성과", main: true },
+    { k: "delay_rate", name: "운송 지연률 (전체)", unit: "%", better: "low", desc: "크레인 준비 대기까지 더한 값", main: true },
+    { k: "lane_wait_per_job", name: "레인 혼잡 대기", unit: "초/개", better: "low", desc: "다른 AGV 때문에 멈춘 시간 (출발 ~ 내리기 끝)", main: true },
+    { k: "crane_ready_wait_per_job", name: "크레인 준비 대기", unit: "초/개", better: "low", desc: "크레인 아래에서 크레인이 준비되길 기다린 시간. 길면 AGV가 너무 일찍 간 것", main: true },
+    { k: "empty_ratio", name: "빈 차 주행 비율", unit: "%", better: "low", desc: "빈 차 거리 ÷ 전체 거리", main: true },
+    { k: "throughput", name: "시간당 처리량", unit: "개/시간", better: "high", desc: "전체 작업 수 ÷ 메이크스팬" },
+    { k: "crane_prod_mk", name: "크레인 생산성 (메이크스팬 기준)", unit: "개/시간·기", better: "high", desc: "완료 ÷ 크레인 수 ÷ 메이크스팬 (마지막 운반 시간까지 포함)" },
+    { k: "crane_prod_min", name: "크레인 생산성 최소", unit: "개/시간·기", better: "high", desc: "가장 낮은 크레인" },
+    { k: "crane_wait_ratio", name: "크레인 대기 비율", unit: "%", better: "low", desc: "크레인 대기 시간 ÷ 크레인별 작업 구간 합" },
+    { k: "stop_wait_per_job", name: "작업당 정지 대기 (합계)", unit: "초", better: "low", desc: "크레인 준비 대기 + 레인 혼잡 대기" },
+    { k: "lane_p90", name: "레인 혼잡 대기 상위 10%", unit: "초", better: "low", desc: "작업 10개 중 가장 오래 막힌 1개 수준 (지연이 몰리는지)" },
+    { k: "dev_rate", name: "경로 편차율 P", unit: "%", better: "low", desc: "최단 경로에서 바뀐 노드 비율" },
+    { k: "reroutes", name: "재경로 횟수", unit: "회", better: "low", desc: "충돌 교차로를 빼고 경로를 다시 구한 횟수" },
+    { k: "empty_km", name: "빈 차 주행 거리", unit: "km", better: "low", desc: "컨테이너 없이 달린 거리" },
+    { k: "loaded_km", name: "적재 주행 거리", unit: "km", better: null, desc: "컨테이너를 싣고 달린 거리" },
+    { k: "util", name: "AGV 가동률", unit: "%", better: null, desc: "대기 칸 밖에 있던 시간 비율" },
+    { k: "job_std", name: "AGV별 작업 수 편차", unit: "", better: "low", desc: "표준편차, 클수록 일이 몇 대에 쏠림" },
+    { k: "completed", name: "처리 작업 수", unit: "개", better: null, desc: "하역까지 끝낸 작업" },
+    { k: "unfinished", name: "끝내지 못한 작업", unit: "개", better: "low", desc: "운영 시간 뒤 6시간 안에도 못 끝낸 작업 (보통 0)" },
+    { k: "calc_ms", name: "계산 시간", unit: "ms", better: null, desc: "이 컴퓨터에서 계획을 세우는 데 걸린 시간" },
+  ];
+  function winner(mt, rs) {
+    if (!mt.better) return null;
+    const a = rs.wait.metrics[mt.k], b = rs.reschedule.metrics[mt.k];
+    if (a === b) return null;
+    return (mt.better === "low" ? a < b : a > b) ? "wait" : "reschedule";
+  }
+  function renderResults() {
+    const rs = S.data.results, P = S.data.params;
+    // KPI (선택한 방식)
+    const v = rs[S.mode].metrics;
+    $("kpis").innerHTML = [
+      ["크레인 생산성", fmt(v.crane_prod), `개/시간 (최대 ${fmt(v.crane_prod_max)})`], ["크레인 대기", fmt(v.crane_wait_in_win), "초/개"],
+      ["레인 혼잡 대기", fmt(v.lane_wait_per_job), "초/개"], ["크레인 준비 대기", fmt(v.crane_ready_wait_per_job), "초/개"],
+      ["충돌", fmt(v.conflicts, 0), "건", v.conflicts > 0], ["메이크스팬", ms(v.makespan_s), "분:초"], ["빈 차 비율", fmt(v.empty_ratio), "%"], ["지연률 (레인 혼잡)", fmt(v.delay_lane), "%"],
+    ].map(([k, val, u, bad]) => `<div class="kpi"><span class="k">${k} · ${MODE[S.mode]}</span><span class="v${bad ? " bad" : ""}">${val}<small>${u}</small></span></div>`).join("");
+    // 비교 표
+    let sw = 0, sr = 0;
+    const rows = METRICS.filter((m) => m.main).map((mt) => {
+      const win = mt.pass ? null : winner(mt, rs);
+      if (!mt.ref) { if (win === "wait") sw++; if (win === "reschedule") sr++; }
+      const cell = (m) => {
+        const x = rs[m].metrics[mt.k];
+        if (mt.pass) return `<td class="v">${fmt(x, 0)} <span class="${x === 0 ? "pass" : "fail"}">${x === 0 ? "통과" : "실패"}</span></td>`;
+        return `<td class="v${m === "none" ? " out" : ""}${win === m ? " win" : ""}">${fmt(x)}</td>`;
+      };
+      return `<tr><td class="m"><b>${mt.name}</b>${mt.unit ? ` (${mt.unit})` : ""}<small>${mt.desc}</small></td>${MODES.map(cell).join("")}</tr>`;
+    });
+    $("cmp-head").innerHTML = `<tr><th>지표 (▲ = 대기·재스케줄링 중 더 나은 쪽)</th>${MODES.map((m) => `<th class="${m === S.mode ? "sel" : ""}">${MODE[m]}${m === "none" ? " <small style='font-weight:400;color:var(--muted)'>(기준)</small>" : ""}</th>`).join("")}</tr>`;
+    $("cmp-body").innerHTML = rows.join("");
+    const better = sw > sr ? "대기" : sr > sw ? "재스케줄링" : "무승부";
+    $("verdict").innerHTML = `<b>종합</b><span class="score">대기 ${sw} : ${sr} 재스케줄링</span><span>${better === "무승부" ? "두 방식이 비겼습니다." : `이 조건에서는 <b>${better}</b> 방식이 더 많은 지표에서 앞섭니다.`} 통제 없음은 충돌 ${fmt(rs.none.metrics.conflicts, 0)}건으로 비교 기준입니다.</span>`;
+    renderTurnCalc(P.turn);
+    renderTasks(); renderAnalysis(); renderTW(); renderParams(); updateUi(true);
+    $("task-summary").textContent = `작업 ${S.data.tasks.length}개 (시드 ${S.edited ? "직접 편집" : $("seed").value}) · 1스텝 ${fmt(P.step_s, 2)}초 · 계산 ${fmt(S.data.wall_ms / 1000, 1)}초`;
+  }
+
+  /* ================= 상세 분석 ================= */
+  function renderAnalysis() {
+    if (!S.data) return;
+    const rs = S.data.results;
+    $("metrics").innerHTML = METRICS.map((mt) => {
+      const vals = MODES.map((m) => rs[m].metrics[mt.k]);
+      const max = Math.max(...vals.map((x) => Math.abs(x)), 1e-9);
+      const win = mt.pass ? null : winner(mt, rs);
+      return `<div class="metric"><div class="name">${mt.name}${mt.unit ? ` (${mt.unit})` : ""}<span>${mt.desc}${mt.better ? (mt.better === "low" ? " · 작을수록 좋음" : " · 클수록 좋음") : ""}</span></div>` +
+        MODES.map((m, i) => `<div class="bar-row"><span>${MODE[m]}</span><div class="track"><div class="fill" style="width:${(Math.abs(vals[i]) / max * 100).toFixed(1)}%;background:${MODE_C[m]}"></div></div><span class="v${win === m ? " win" : ""}">${fmt(vals[i])}${mt.unit && mt.unit.length < 4 ? " " + mt.unit : ""}</span></div>`).join("") + `</div>`;
+    }).join("");
+    $("chart-done").innerHTML = lineChart(MODES.map((m) => ({ c: MODE_C[m], pts: rs[m].series.map((p) => [p[0] / 60, p[1]]), dash: m === "none" })), "분", "개");
+    const stepMin = 60 / S.data.params.step_s;
+    $("chart-queue").innerHTML = lineChart(MODES.map((m) => {
+      const tk = rs[m].tasks, pts = [];
+      const endMin = Math.ceil(S.data.params.T * S.data.params.step_s / 60);
+      for (let mn = 0; mn <= endMin; mn++) { const tau = mn * stepMin; pts.push([mn, tk.filter((x) => x.t <= tau && (x.pick_s == null || x.pick_s > tau)).length]); }
+      return { c: MODE_C[m], pts, dash: m === "none" };
+    }), "분", "개");
+    const jobs = rs[S.mode].jobs;
+    $("jobs-mode").textContent = `· ${MODE[S.mode]} 방식`;
+    $("chart-jobs").innerHTML = barChart(jobs, agvColor);
+    renderLog();
+    const a = rs.wait.metrics, b = rs.reschedule.metrics;
+    const P = S.data.params;
+    $("insight").innerHTML = `<b>해석</b> · 크레인 ${P.n_cranes}기가 한 개에 ${fmt(P.crane_cycle_s, 0)}초씩 작업할 때, 크레인 한 대가 시간당 대기 방식 ${fmt(a.crane_prod)}개, 재스케줄링 ${fmt(b.crane_prod)}개를 처리했습니다 (최대 ${fmt(a.crane_prod_max)}개). ` +
+      `크레인이 AGV를 기다린 시간은 작업당 대기 ${fmt(a.crane_wait_in_win)}초, 재스케줄링 ${fmt(b.crane_wait_in_win)}초입니다. ` +
+      `AGV가 멈춘 시간은 '크레인 준비 대기'(크레인 아래에서 크레인을 기다림, 대기 ${fmt(a.crane_ready_wait_per_job)}초)와 '레인 혼잡 대기'(다른 AGV 때문에 멈춤, 대기 ${fmt(a.lane_wait_per_job)}초 · 재스케줄링 ${fmt(b.lane_wait_per_job)}초)로 나눠 봅니다. 충돌 회피의 성과는 레인 혼잡 대기입니다. ` +
+      `위치별 대기(대기 방식, 초/개): ${Object.entries(a.wait_loc || {}).map(([k, x]) => `${LOC[k] || k} ${fmt(x)}`).join(" · ")}. ` +
+      `${P.one_way ? "레인이 한 방향이라 마주 오는 AGV를 기다리는 일은 없고, 남는 충돌은 주로 레인을 갈아타는 곳(대기 장소 통로, 블록 끝)에서 생깁니다. 재스케줄링은 우회 경로와 원래 경로(기다림 포함)의 시간표를 둘 다 구해 내리기가 더 빨리 끝날 때만 돌아갑니다." : "레인이 양방향이라 마주 오는 AGV를 기다리는 혼잡이 생깁니다 (7부두에는 없는 혼잡, 비교용)."} ` +
+      `통제 없음은 충돌 ${fmt(rs.none.metrics.conflicts, 0)}건을 무시한 값이라 실제로는 쓸 수 없습니다.`;
+  }
+  function lineChart(series, xu, yu) {
+    const W = 520, H = 150, L = 38, B = 22, T = 8, R = 10;
+    let xm = 1, ym = 1;
+    series.forEach((s) => s.pts.forEach(([x, y]) => { xm = Math.max(xm, x); ym = Math.max(ym, y); }));
+    ym = niceMax(Math.max(4, ym));
+    const X = (x) => L + (x / xm) * (W - L - R), Y = (y) => T + (1 - y / ym) * (H - T - B);
+    let g = "";
+    for (let k = 0; k <= 4; k++) { const y = (ym * k) / 4; g += `<line x1="${L}" x2="${W - R}" y1="${Y(y)}" y2="${Y(y)}" stroke="#e3e6e9"/><text x="${L - 5}" y="${Y(y) + 3}" text-anchor="end">${fmt(y, 0)}</text>`; }
+    for (let k = 0; k <= 4; k++) { const x = (xm * k) / 4; g += `<text x="${X(x)}" y="${H - 6}" text-anchor="middle">${fmt(x, 0)}${k === 4 ? xu : ""}</text>`; }
+    const lines = series.map((s) => `<polyline fill="none" stroke="${s.c}" stroke-width="2" ${s.dash ? 'stroke-dasharray="5 4"' : ""} points="${s.pts.map(([x, y]) => `${X(x).toFixed(1)},${Y(y).toFixed(1)}`).join(" ")}"/>`).join("");
+    const leg = MODES.map((m, i) => `<g transform="translate(${L + 8 + i * 92},${T + 4})"><rect width="12" height="3" y="3" fill="${MODE_C[m]}"/><text x="16" y="8">${MODE[m]}</text></g>`).join("");
+    return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="시간에 따른 변화">${g}${lines}${leg}</svg>`;
+  }
+  function barChart(vals, colorFn) {
+    const W = 520, H = 120, L = 28, B = 18, T = 6, R = 6;
+    const ym = niceMax(Math.max(1, ...vals));
+    const bw = (W - L - R) / vals.length;
+    let g = "";
+    for (let k = 0; k <= 2; k++) { const y = (ym * k) / 2, yy = T + (1 - y / ym) * (H - T - B); g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="#e3e6e9"/><text x="${L - 4}" y="${yy + 3}" text-anchor="end">${fmt(y, 0)}</text>`; }
+    vals.forEach((v, i) => {
+      const h = (v / ym) * (H - T - B);
+      g += `<rect x="${(L + i * bw + 0.5).toFixed(1)}" y="${(H - B - h).toFixed(1)}" width="${Math.max(1, bw - 1).toFixed(1)}" height="${h.toFixed(1)}" fill="${colorFn(i + 1)}"><title>AGV ${i + 1}: ${v}개</title></rect>`;
+      if (vals.length <= 20 || i % 5 === 4 || i === 0) g += `<text x="${(L + i * bw + bw / 2).toFixed(1)}" y="${H - 5}" text-anchor="middle">${i + 1}</text>`;
+    });
+    return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="AGV별 처리 작업 수">${g}</svg>`;
+  }
+  function niceMax(v) { const p = Math.pow(10, Math.floor(Math.log10(v))); for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p; return v; }
+
+  function renderLog() {
+    if (!S.data) return;
+    const P = S.data.params, rs = S.data.results;
+    let items;
+    if (S.log === "none") {
+      items = rs.none.conflict_list.map((c) => ({ t: c[0], agv: c[1], html: `<span class="badge red">충돌</span>AGV ${c[1]} ↔ AGV ${c[2]} · ${c[3] === "마주침" ? "마주침 (서로 자리 바꿈)" : "교차로 " + esc(c[3])}` }));
+      if (rs.none.metrics.conflicts > items.length) items.push({ t: null, html: `… 외 ${rs.none.metrics.conflicts - items.length}건` });
+    } else {
+      items = rs[S.log].events.filter((e) => e[2] !== "assign" || S.log === "wait").map((e) => {
+        const b = e[2] === "reroute" ? `<span class="badge blu">재경로</span>` : e[2] === "wait" ? `<span class="badge yel">대기</span>` : `<span class="badge grn">배정</span>`;
+        return { t: e[0], agv: e[1], html: b + esc(e[3]) };
+      });
+    }
+    $("log").innerHTML = items.length ? items.slice(0, 500).map((x) => `<li data-t="${x.t ?? ""}" data-agv="${x.agv ?? ""}"><span class="t">${x.t == null ? "" : ms(x.t * P.step_s)}</span><span class="t">${x.agv ? "AGV " + x.agv : ""}</span><span>${x.html}</span></li>`).join("") : `<li><span></span><span></span><span class="hintline">기록이 없습니다.</span></li>`;
+  }
+
+  /* ================= 타임윈도우 ================= */
+  const gantt = $("gantt");
+  function drawGantt() {
+    if (!S.data) return;
+    const pr = S.prep[S.mode], P = S.data.params;
+    const W = gantt.parentElement.clientWidth, rowH = pr.agv.length > 30 ? 7 : 12, top = 18, left = 44;
+    const H = top + pr.agv.length * rowH + 4;
+    const dpr = window.devicePixelRatio || 1;
+    gantt.width = Math.round(W * dpr); gantt.height = Math.round(H * dpr); gantt.style.height = H + "px";
+    const c = gantt.getContext("2d"); c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.fillStyle = "#fff"; c.fillRect(0, 0, W, H);
+    const T = P.T, sx = (W - left - 6) / (T + 1);
+    pr.agv.forEach((a, i) => {
+      const y = top + i * rowH; let s = 0;
+      for (let t = 1; t <= a.code.length; t++) {
+        if (t === a.code.length || a.code[t] !== a.code[s]) { c.fillStyle = CODE_C[a.code[s]] || "#ddd"; c.fillRect(left + s * sx, y, Math.max(0.6, (t - s) * sx), rowH - 1); s = t; }
+      }
+      if (rowH >= 10 || (a.id % 10 === 0) || a.id === 1 || S.sel === a.id) { c.fillStyle = S.sel === a.id ? "#d62d2d" : "#6b727b"; c.font = `${S.sel === a.id ? 700 : 500} 10px "Roboto Mono", monospace`; c.textAlign = "right"; c.textBaseline = "middle"; c.fillText(`AGV${a.id}`, left - 4, y + rowH / 2); }
+      if (S.sel === a.id) { c.strokeStyle = "#d62d2d"; c.lineWidth = 1; c.strokeRect(left, y - 0.5, (T + 1) * sx, rowH); }
+    });
+    c.fillStyle = "#6b727b"; c.font = `10px "Roboto Mono", monospace`; c.textAlign = "center"; c.textBaseline = "alphabetic";
+    const minutes = Math.ceil(T * P.step_s / 60), stepM = minutes > 60 ? 15 : minutes > 20 ? 10 : 5;
+    for (let mnt = 0; mnt <= minutes; mnt += stepM) { const x = left + (mnt * 60 / P.step_s) * sx; c.fillText(`${mnt}분`, x, 11); c.fillRect(x, 13, 1, 4); }
+    gantt._geo = { left, top, rowH, sx, H, W };
+    gantt._img = c.getImageData(0, 0, gantt.width, gantt.height);
+    drawGanttCursor();
+  }
+  function drawGanttCursor() {
+    const g = gantt._geo; if (!g || !gantt._img) return;
+    const c = gantt.getContext("2d"); c.putImageData(gantt._img, 0, 0);
+    const dpr = window.devicePixelRatio || 1; c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.fillStyle = "#d62d2d"; c.fillRect(g.left + S.t * g.sx - 1, g.top - 4, 2, g.H - g.top + 4);
+  }
+  gantt.addEventListener("click", (e) => {
+    const g = gantt._geo; if (!g || !S.data) return;
+    const t = (e.offsetX - g.left) / g.sx, i = Math.floor((e.offsetY - g.top) / g.rowH);
+    if (t >= 0 && t <= S.data.params.T) { pause(); setT(t); }
+    if (i >= 0 && i < S.prep[S.mode].agv.length) selectAgv(i + 1);
+    drawGanttCursor();
+  });
+
+  function buildNodeSelect() {
+    const m = S.map, sel = $("tw-node");
+    const opts = m.nodes.map((n, i) => ({ i, n })).filter((o) => o.n.k === "lane" || o.n.k === "pass")
+      .map((o) => `<option value="${o.i}">${o.n.l}</option>`);
+    sel.innerHTML = `<option value="">교차로를 고르세요</option>` + opts.join("");
+  }
+  function renderTW() {
+    if (!S.data) return;
+    const pr = S.prep[S.mode], P = S.data.params;
+    $("tw-desc").textContent = `${MODE[S.mode]} 방식 · AGV별로 언제 달리고, 기다리고, 작업했는지와 교차로별 점유 시간 (1스텝 = ${fmt(P.step_s, 2)}초)`;
+    // 붐빈 교차로
+    const agg = {};
+    pr.agv.forEach((a) => a.runs.forEach((r) => {
+      const k = S.map.nodes[r.n].k; if (k === "park" || k === "tp") return;
+      const o = agg[r.n] || (agg[r.n] = { n: r.n, cnt: 0, occ: 0, wait: 0 });
+      o.cnt++; o.occ += r.te - r.ts + 1;
+      for (let t = r.ts; t <= r.te; t++) if (a.code[t] === "w") { o.wait++; }  // 레인 혼잡 대기만 (크레인 준비 대기 q 제외)
+    }));
+    const top = Object.values(agg).sort((a, b) => b.wait - a.wait || b.cnt - a.cnt).slice(0, 15);
+    $("busy-body").innerHTML = top.map((o) => `<tr data-node="${o.n}" style="cursor:pointer"><td>${S.map.nodes[o.n].l}</td><td class="num">${o.cnt}</td><td class="num">${fmt(o.occ * P.step_s, 0)}초</td><td class="num">${fmt(o.wait * P.step_s, 0)}초</td></tr>`).join("");
+    const n = S.selNode != null ? S.selNode : top.length ? top[0].n : null;
+    if (n != null) $("tw-node").value = String(n);
+    if (n == null) { $("tw-body").innerHTML = ""; return; }
+    const rows = [];
+    pr.agv.forEach((a) => a.runs.forEach((r) => {
+      if (r.n !== n) return;
+      let w = 0, h = 0, q = 0; for (let t = r.ts; t <= r.te; t++) { if (a.code[t] === "w") w++; else if (a.code[t] === "q") q++; else if (a.code[t] === "h") h++; }
+      let st = r.turn ? "회전 통과" : "직진 통과";
+      if (h) st = "인계 작업"; if (q) st = `크레인 준비 대기 ${fmt(q * P.step_s, 0)}초`; if (w) st = `대기 ${fmt(w * P.step_s, 0)}초` + (r.turn ? " 후 회전" : "");
+      if (a.code[r.ts] === "p") st = "대기 장소";
+      rows.push({ a: a.id, ts: r.ts, te: r.te, st, w });
+    }));
+    rows.sort((x, y) => x.ts - y.ts);
+    $("tw-body").innerHTML = rows.length ? rows.slice(0, 400).map((x) => `<tr><td><span style="color:${agvColor(x.a)};font-weight:700">AGV ${x.a}</span></td><td class="num">${ms(x.ts * P.step_s)}</td><td class="num">${ms((x.te + 1) * P.step_s)}</td><td class="num">${fmt((x.te - x.ts + 1) * P.step_s, 0)}초</td><td${x.w ? ' style="color:#b27b00;font-weight:700"' : ""}>${x.st}</td></tr>`).join("") : `<tr><td colspan="5" class="hintline">이 교차로를 지난 AGV가 없습니다.</td></tr>`;
+    if (!$("gantt").closest(".tab").hidden) drawGantt();
+  }
+
+  /* ================= 작업 목록 ================= */
+  const PAGE = 100;
+  function bayOptions(sel) {
+    if (!S.map) return "";
+    return S.map.bayLabels.map((l) => `<option${l === sel ? " selected" : ""}>${l}</option>`).join("");
+  }
+  function kindOf(l) { return /^QC/.test(l) ? "qc" : /^B\d/.test(l) ? "tp" : ""; }
+  function typeOf(t) { const a = kindOf(t.o), b = kindOf(t.d); return a === "qc" && b === "tp" ? "양하" : a === "tp" && b === "qc" ? "적하" : null; }
+  function renderTasks() {
+    const body = $("task-body");
+    const n = S.tasks.length, pages = Math.max(1, Math.ceil(n / PAGE));
+    S.page = Math.min(S.page, pages - 1);
+    const res = S.data && !S.stale ? S.prep[S.mode] : null;
+    const P = S.data && S.data.params;
+    const rmap = {}; if (res) res.tasks.forEach((x) => { rmap[x.id] = x; });
+    const seqOf = {}, cnt = {};
+    S.tasks.forEach((t) => { const q = kindOf(t.o) === "qc" ? t.o : t.d; cnt[q] = (cnt[q] || 0) + 1; seqOf[t.id] = `${q} ${cnt[q]}번째`; });
+    const rows = S.tasks.slice(S.page * PAGE, S.page * PAGE + PAGE).map((t, k) => {
+      const i = S.page * PAGE + k, ty = typeOf(t), r = rmap[t.id];
+      const wait = r && r.pick_s != null ? fmt((r.pick_s - r.t) * P.step_s, 0) + "초" : "-";
+      const done = r && r.drop_e != null ? ms(r.drop_e * P.step_s) : r ? "미배정" : "-";
+      return `<tr data-i="${i}"><td class="num">${t.id}</td>${t.t == null ? `<td class="hintline">${seqOf[t.id]}</td>` : `<td><input type="text" value="${ms(t.t)}" data-f="t" aria-label="작업 ${t.id} 발생 시각"></td>`}` +
+        `<td class="${ty ? "" : "bad"}">${ty || "QC↔B 필요"}</td>` +
+        `<td><select data-f="o" aria-label="작업 ${t.id} 출발지">${bayOptions(t.o)}</select></td><td><select data-f="d" aria-label="작업 ${t.id} 도착지">${bayOptions(t.d)}</select></td>` +
+        `<td class="num">${r && r.agv ? "AGV " + r.agv : "-"}</td><td class="num">${wait}</td><td class="num">${done}</td>` +
+        `<td><button type="button" class="del" data-f="del" aria-label="작업 ${t.id} 삭제">×</button></td></tr>`;
+    });
+    body.innerHTML = rows.join("") || `<tr><td colspan="9" class="hintline">작업이 없습니다. [+ 작업 추가]를 누르세요.</td></tr>`;
+    const nu = S.tasks.filter((t) => typeOf(t) === "양하").length;
+    $("task-count").textContent = `작업 ${n}개 (양하 ${nu} · 적하 ${n - nu})`;
+    $("pager").innerHTML = pages > 1 ? `<button class="btn btn-sm" type="button" data-pg="-1" ${S.page === 0 ? "disabled" : ""}>이전</button><span>${S.page + 1} / ${pages}쪽</span><button class="btn btn-sm" type="button" data-pg="1" ${S.page >= pages - 1 ? "disabled" : ""}>다음</button>` : "";
+    $("task-res-note").textContent = res ? `배정·대기·완료는 ${MODE[S.mode]} 방식 결과입니다.` : S.data ? "목록이 바뀌어 결과 칸은 다시 계산한 뒤 채워집니다." : "";
+    $("edited").hidden = !S.edited;
+    const crane = $("taskmode").value === "crane", nc = +$("cranes").value, cyc = +$("cycle").value || 90;
+    const rate = crane ? nc * Math.floor(3600 / cyc) : (+$("rate").value || 0);
+    $("teu").textContent = crane ? `크레인 ${nc}기 × 시간당 ${Math.floor(3600 / cyc)}개 = ${fmt(rate, 0)}개/시간 (≈ ${fmt(rate * 2, 0)} TEU, 40ft 기준)` : `≈ ${fmt(rate * 2, 0)} TEU/시간 (40ft 기준, 1개 = 2 TEU)`;
+    $("rate").disabled = crane; $("rate").closest(".field").style.opacity = crane ? 0.45 : 1;
+  }
+  function parseTime(v) {
+    v = String(v).trim();
+    let m = v.match(/^(\d+):(\d{1,2})$/);
+    if (m) return +m[1] * 60 + +m[2];
+    if (/^\d+$/.test(v)) return +v;
+    return null;
+  }
+  function taskEdited() { S.edited = true; markStale(); renderTasks(); }
+
+  /* ================= 입력 ================= */
+  function pair(rangeId, numId, onChange) {
+    const r = $(rangeId), n = $(numId);
+    r.addEventListener("input", () => { n.value = r.value; onChange(); });
+    n.addEventListener("change", () => {
+      let v = +n.value; const lo = +n.min, hi = +n.max;
+      if (!Number.isFinite(v)) v = +r.value; v = Math.min(hi, Math.max(lo, v));
+      n.value = v; r.value = v; onChange();
+    });
+  }
+  function clampInput(id) {
+    const el = $(id); let v = +el.value; const lo = +el.min, hi = +el.max;
+    if (!Number.isFinite(v) || el.value === "") v = DEFAULTS[id] ?? lo;
+    v = Math.min(hi, Math.max(lo, v)); if (el.step === "1") v = Math.round(v); el.value = v;
+  }
+  function readInputs() {
+    const sp = +$("speed-num").value || 4, step = 20 / sp;
+    $("speed-hint").textContent = `교차로 회전 ${fmt(sp / 2, 2)} m/s · 1스텝(한 칸 20m) = ${fmt(step, 2)}초`;
+    $("w-field").style.opacity = $("rule").value === "mixed" ? 1 : 0.45;
+    $("w").disabled = $("w-num").disabled = $("rule").value !== "mixed";
+    const L = +$("wheelbase").value, d = +$("steer").value, tr = +$("track").value;
+    if (L > 0 && d > 0) {
+      const R = L / (2 * Math.tan((d * Math.PI) / 180)), Ro = Math.hypot(R + 1.5, 7.4), Ri = Math.max(0, R - tr / 2);
+      renderTurnCalc({ R, R_out: Ro, R_in: Ri });
+    }
+  }
+  function renderTurnCalc(t) {
+    $("turn-calc").innerHTML = `<span>최소 회전 반경 R = ${fmt(t.R, 2)} m</span><span>외측 ${fmt(t.R_out, 2)} m · 내측 ${fmt(t.R_in, 2)} m</span><span style="color:var(--muted)">회전 중에는 외측 반경 안의 교차로도 함께 예약</span>`;
+  }
+  async function refreshMap() {
+    if (!S.fn.map) return;
+    S.map = prepMap(JSON.parse(String(await S.fn.map(JSON.stringify(cfgBase()))))); staticKey = ""; buildMinimap(); buildNodeSelect(); requestDraw();
+  }
+  function markStale() {
+    readInputs();
+    if (!S.data) return;
+    S.stale = true; $("stale").hidden = false; renderTasks();
+  }
+  function setDefaults() {
+    for (const [k, v] of Object.entries(DEFAULTS)) { if ($(k)) $(k).value = v; }
+    $("n-agv-num").value = DEFAULTS["n-agv"]; $("speed-num").value = DEFAULTS.speed; $("w-num").value = DEFAULTS.w; $("safety").value = DEFAULTS.safety;
+    readInputs(); regenTasks();
+  }
+
+  function bindUI() {
+    // 탭
+    const tabs = $("tabs");
+    const go = (name) => {
+      tabs.querySelectorAll("button").forEach((b) => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
+      document.querySelectorAll(".tab").forEach((el) => { el.hidden = el.dataset.tab !== name; });
+      if (name === "sim") { resize(); requestDraw(); }
+      if (name === "timewindow") drawGantt();
+      window.scrollTo({ top: 0 });
+    };
+    tabs.addEventListener("click", (e) => { const b = e.target.closest("button[data-tab]"); if (b) go(b.dataset.tab); });
+    document.querySelectorAll("[data-go]").forEach((b) => b.addEventListener("click", () => go(b.dataset.go)));
+    S.go = go;
+    // 방식
+    $("modes").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-mode]"); if (!b) return;
+      S.mode = b.dataset.mode;
+      $("modes").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+      if (S.data) { renderResults(); requestDraw(); }
+    });
+    // 입력
+    pair("n-agv", "n-agv-num", markStale);
+    pair("speed", "speed-num", markStale);
+    pair("w", "w-num", markStale);
+    ["rule", "safety", "one-way", "tpslots"].forEach((id) => $(id).addEventListener("change", () => { markStale(); if (id === "one-way" || id === "tpslots") refreshMap(); }));
+    ["wheelbase", "steer", "track", "handling", "slack", "accel"].forEach((id) => $(id).addEventListener("change", () => { clampInput(id); markStale(); }));
+    ["rate", "ratio", "minutes", "seed", "cycle"].forEach((id) => $(id).addEventListener("change", () => { clampInput(id); if (!S.edited) regenTasks(); else markStale(); renderTasks(); }));
+    ["cranes", "taskmode"].forEach((id) => $(id).addEventListener("change", () => regenTasks()));
+    ["look", "jit"].forEach((id) => $(id).addEventListener("change", markStale));
+    $("btn-gen").onclick = () => regenTasks();
+    $("btn-gen2").onclick = () => regenTasks();
+    $("btn-run").onclick = () => runAll();
+    $("btn-stale-run").onclick = () => runAll();
+    $("btn-run-tasks").onclick = () => { go("sim"); runAll(); };
+    $("btn-default").onclick = () => setDefaults();
+    $("btn-add").onclick = () => {
+      const last = S.tasks[S.tasks.length - 1];
+      const id = S.tasks.reduce((m, t) => Math.max(m, t.id), 0) + 1;
+      const crane = $("taskmode").value === "crane";
+      const t = crane ? null : Math.min((+$("minutes").value || 60) * 60 - 1, last && last.t != null ? last.t + 30 : 0);
+      S.tasks.push({ id, t, type: "양하", o: "QC1", d: "B1" });
+      S.page = Math.floor((S.tasks.length - 1) / PAGE); taskEdited();
+    };
+    // 작업 표 편집
+    $("task-body").addEventListener("change", (e) => {
+      const tr = e.target.closest("tr[data-i]"); if (!tr) return;
+      const t = S.tasks[+tr.dataset.i], f = e.target.dataset.f;
+      if (f === "t") {
+        const v = parseTime(e.target.value), lim = (+$("minutes").value || 60) * 60;
+        if (v == null || v >= lim) { e.target.classList.add("bad"); e.target.title = `0:00 ~ ${ms(lim - 1)} 사이로 입력하세요`; return; }
+        t.t = v;
+        S.tasks.sort((a, b) => a.t - b.t || a.id - b.id);
+      } else if (f === "o" || f === "d") {
+        t[f] = e.target.value;
+        // 한쪽이 크레인이면 다른 쪽은 블록이 되도록 맞춤
+        const other = f === "o" ? "d" : "o";
+        if (kindOf(t[f]) === kindOf(t[other])) t[other] = kindOf(t[f]) === "qc" ? "B1" : "QC1";
+        t.type = typeOf(t) || t.type;
+      }
+      taskEdited();
+    });
+    $("task-body").addEventListener("click", (e) => {
+      if (e.target.dataset.f !== "del") return;
+      const tr = e.target.closest("tr[data-i]"); S.tasks.splice(+tr.dataset.i, 1); taskEdited();
+    });
+    $("pager").addEventListener("click", (e) => { const b = e.target.closest("button[data-pg]"); if (b) { S.page += +b.dataset.pg; renderTasks(); } });
+    // 재생
+    $("btn-play").onclick = () => play();
+    $("time").addEventListener("input", (e) => { pause(); setT(+e.target.value); });
+    $("mult").addEventListener("change", (e) => { S.mult = +e.target.value; });
+    document.addEventListener("keydown", (e) => {
+      if (e.code !== "Space" || /INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)) return;
+      if (document.querySelector('.tab[data-tab="sim"]').hidden) return;
+      e.preventDefault(); play();
+    });
+    $("vlist").addEventListener("click", (e) => { const b = e.target.closest("button[data-agv]"); if (b) selectAgv(+b.dataset.agv); });
+    // 로그
+    $("log-tabs").addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-log]"); if (!b) return;
+      S.log = b.dataset.log; $("log-tabs").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b))); renderLog();
+    });
+    $("log").addEventListener("click", (e) => {
+      const li = e.target.closest("li[data-t]"); if (!li || li.dataset.t === "") return;
+      const mode = S.log;
+      if (mode !== S.mode) $("modes").querySelector(`[data-mode="${mode}"]`).click();
+      pause(); setT(Math.max(0, +li.dataset.t - 1));
+      if (li.dataset.agv) { S.sel = +li.dataset.agv; const p = pose(S.prep[S.mode].agv[S.sel - 1], S.t); if (V.ppm < 2.5) V.ppm = 3; centerOn(p.x, p.y); }
+      go("sim"); updateUi(true);
+    });
+    $("tw-node").addEventListener("change", (e) => { if (e.target.value !== "") selectNode(+e.target.value); });
+    $("busy-body").addEventListener("click", (e) => { const tr = e.target.closest("tr[data-node]"); if (tr) selectNode(+tr.dataset.node); });
+    bindMap();
+    resize();
+  }
+
+  function renderParams() {
+    const P = S.data.params, t = P.turn;
+    const yn = (v) => (v ? "" : " <span class='tag-assume'>비교용</span>");
+    const rows = [
+      ["레인", P.one_way ? "안벽 쪽부터 작업레인 6개(모두 ←) · AGV 대기 장소 띠 · 주행레인 4개(→ ← → ←). 레인 간격 5m, 길이 방향 한 칸 20m. 같은 방향 레인끼리는 앞으로 가며 옆 레인으로 옮겨 탐" : "같은 배치에서 모든 레인을 양방향으로 둠" + yn(false)],
+      ["대기 장소", `작업레인과 주행레인 사이 띠, ${P.n_park}칸 (칸 4.5m × 18m), 위·아래 양쪽에서 드나듦. 일을 마친 AGV는 남은 작업이 많고 가까운 크레인 근처 빈 칸으로`],
+      ["크레인·인계", `안벽 크레인 ${P.n_cranes}기${P.n_cranes === 12 ? " (선석마다 4기)" : " (2·3·4기)" + yn(false)} · 인계 위치는 크레인 아래 작업레인 6개 위 · 블록 23개, 블록 끝 인계 칸 ${P.tp_slots}칸${P.tp_slots === 4 ? "" : yn(false)}`],
+      ["작업 생성", P.task_mode === "crane" ? `크레인 중심: 크레인마다 작업 순서와 작업 주기 ${fmt(P.crane_cycle_s, 0)}초 (운영 ${P.minutes}분 → 크레인당 ${Math.floor(P.minutes * 60 / P.crane_cycle_s)}개). 블록은 크레인과 가까운 6개 블록 중 무작위. 크레인당 동시 배정 상한 ${P.lookahead}대${P.lookahead_mode === "auto" ? ` (자동 = AGV ${P.n_agv}대 ÷ 크레인 ${P.n_cranes}기, 최대 6)` : " (직접 지정)"} · 보내는 시각 맞춤 ${P.jit ? `켬: 크레인 준비 시각 − 예상 이동 시간 − 여유 ${fmt(P.jit_slack_s, 0)}초보다 이르면 아직 보내지 않음` : "끔 (상한까지 바로 보냄)"}. 작업 주기 ${fmt(P.crane_cycle_s, 0)}초는 순수 작업 주기 가정(낙관적, 120초도 비교) <span class='tag-assume'>가정</span>` : `무작위: 시간당 ${fmt(P.rate, 0)}개, 평균 ${fmt(3600 / P.rate, 1)}초 간격으로 발생, 크레인 차례로` + yn(false)],
+      ["AGV", `${P.n_agv}대 · 14.8m × 3.0m (Konecranes AGV LIFT) · 앞뒤 양방향 주행`],
+      ["속도", `직진 ${fmt(P.speed, 1)} m/s · 방향을 바꿀 때 직진의 절반 · 1스텝 = ${fmt(P.step_s, 2)}초`],
+      ["가감속", P.restart_steps ? `가속도 ${fmt(P.accel, 1)} m/s² → 멈췄다 출발할 때마다 ${fmt(P.restart_s, 1)}초 손실 (v ÷ a)` : "넣지 않음" + yn(false)],
+      ["안전 여유", P.safety_mode === "auto" ? `${P.safety}스텝 · 제동거리 근거: 차 길이 14.8m + 제동거리 v²÷(2×1 m/s²) + 반응 1초 × v + 여유 2m = ${fmt(P.gap_need_m, 1)}m → 한 칸 20m 단위로 올림` : `${P.safety}스텝 (직접 지정)`],
+      ["회전 반경", `L = ${fmt(t.L, 1)}m, δ = ${fmt(t.delta, 0)}°, 윤거 ${fmt(t.track, 1)}m → R = ${fmt(t.R, 2)}m · 외측 ${fmt(t.R_out, 2)}m · 내측 ${fmt(t.R_in, 2)}m · 회전 때 함께 예약하는 이웃 노드 최대 ${t.extra_nodes}곳 (레인 간격이 좁아 옆 레인까지 걸림)`],
+      ["인계 작업", `${fmt(P.handling_s, 0)}초 → ${P.dwell}스텝. 크레인은 앞 작업 인계 시작 뒤 작업 주기가 지나야 다음 인계 가능`],
+      ["배차", (P.rule === "mixed" ? `혼합 · w = ${fmt(P.w, 2)}` : P.rule === "nearest" ? "가장 가까운 AGV (AGV → 출발지 거리, 한 방향 레인을 따라 계산)" : "가장 오래 기다린 AGV")],
+      ["재스케줄링", "충돌 교차로를 빼고 Dijkstra를 다시 실행 (작업당 최대 5회). 그래도 남는 충돌은 대기로 해결"],
+      ["종료 조건", "모든 작업의 하역이 끝나고 AGV가 모두 대기 칸에 돌아오면 끝남. 운영 시간 뒤 6시간이 지나도 안 끝나면 강제 종료"],
+    ];
+    $("params").innerHTML = `<thead><tr><th style="width:120px">항목</th><th>현재 설정</th></tr></thead><tbody>${rows.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join("")}</tbody>`;
+  }
+
+  window.__agvSim = { S, pose };   // 디버그·테스트용
+  window.addEventListener("load", init);
+})();
+
+</script>
+</body>
+</html>
